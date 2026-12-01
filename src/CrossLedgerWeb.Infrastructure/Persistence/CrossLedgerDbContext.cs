@@ -1,5 +1,6 @@
 using CrossLedgerWeb.Domain.Auth;
 using CrossLedgerWeb.Domain.Cards;
+using CrossLedgerWeb.Domain.Fraud;
 using CrossLedgerWeb.Domain.Fx;
 using CrossLedgerWeb.Domain.Otc;
 using CrossLedgerWeb.Domain.Payments;
@@ -48,6 +49,7 @@ public sealed class CrossLedgerWebDbContext : IdentityDbContext<ApplicationUser,
     public DbSet<CardPurchase> CardPurchases => Set<CardPurchase>();
     public DbSet<CardAuthorization> CardAuthorizations => Set<CardAuthorization>();
     public DbSet<SecurityAuditEvent> SecurityAuditEvents => Set<SecurityAuditEvent>();
+    public DbSet<FraudFlag> FraudFlags => Set<FraudFlag>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

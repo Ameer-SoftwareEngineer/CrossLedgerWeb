@@ -31,8 +31,8 @@ public class ListMyWalletsQueryHandlerTests
 
         result.Should().BeEquivalentTo(new[]
         {
-            new WalletSummary(usdWallet.Id, Usd, new Money(120m, Usd)),
-            new WalletSummary(pkrWallet.Id, Pkr, new Money(5000m, Pkr)),
+            new WalletSummary(usdWallet.Id, Usd, new Money(120m, Usd), WalletStatus.Active),
+            new WalletSummary(pkrWallet.Id, Pkr, new Money(5000m, Pkr), WalletStatus.Active),
         });
     }
 

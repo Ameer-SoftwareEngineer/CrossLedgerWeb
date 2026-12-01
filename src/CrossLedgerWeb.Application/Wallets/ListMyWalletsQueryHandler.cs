@@ -22,7 +22,7 @@ public sealed class ListMyWalletsQueryHandler : IRequestHandler<ListMyWalletsQue
         // "pick a wallet" selector built from this query.
         return wallets
             .Where(w => w.Kind == WalletKind.Customer)
-            .Select(w => new WalletSummary(w.Id, w.Currency, w.Balance))
+            .Select(w => new WalletSummary(w.Id, w.Currency, w.Balance, w.Status))
             .ToList();
     }
 }

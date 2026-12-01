@@ -2,6 +2,7 @@ using CrossLedgerWeb.Api.Security;
 using CrossLedgerWeb.Application.Admin;
 using CrossLedgerWeb.Application.Auth;
 using CrossLedgerWeb.Domain.Cards;
+using CrossLedgerWeb.Domain.Fraud;
 using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Shared.Admin;
 using CrossLedgerWeb.Shared.Cards;
@@ -314,5 +315,44 @@ public sealed class AdminController : ControllerBase
             cancellationToken);
 
         return Ok(new ManualTransferResponse(result.TransferId.Value, result.PostedAt));
+    }
+
+    /// <summary>The fraud/threat-monitoring agent's own queryable output (see
+    /// RunFraudDetectionCycleCommandHandler's doc comment) - backs the Admin Console's
+    /// "Fraud & risk" tab.</summary>
+    [HttpGet("fraud-flags")]
+    [ProducesResponseType<FraudFlagPageResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<FraudFlagPageResponse>> ListFraudFlags(
+        [FromQuery] int pageNumber, [FromQuery] int pageSize, [FromQuery] string? status, CancellationToken cancellationToken)
+    {
+        FraudFlagStatus? parsedStatus = Enum.TryParse<FraudFlagStatus>(status, ignoreCase: true, out var s) ? s : null;
+        var page = await _mediator.Send(new ListFraudFlagsQuery(pageNumber, pageSize, parsedStatus), cancellationToken);
+
+        var response = new FraudFlagPageResponse(
+            page.Items
+                .Select(f => new FraudFlagResponse(
+                    f.Id.Value, f.UserId?.Value, f.WalletId?.Value, f.SourceIpAddress, f.FlagType.ToString(), f.Severity.ToString(),
+                    f.Reason, f.RaisedAt, f.Status.ToString(), f.ResolvedAt, f.ResolvedByAdminId?.Value, f.ResolutionNotes, f.AutoActionTaken))
+                .ToList(),
+            page.TotalCount,
+            page.PageNumber,
+            page.PageSize);
+
+        return Ok(response);
+    }
+
+    /// <summary>A deliberate acknowledgment only - resolving a flag never unfreezes a
+    /// wallet unless UnfreezeWallet is explicitly set (same spirit as
+    /// ResolveCardAuthorizationManualReview's own doc comment).</summary>
+    [HttpPost("fraud-flags/{fraudFlagId:guid}/resolve")]
+    public async Task<IActionResult> ResolveFraudFlag(Guid fraudFlagId, ResolveFraudFlagRequest request, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        await _mediator.Send(
+            new ResolveFraudFlagCommand(new FraudFlagId(fraudFlagId), adminUserId, request.ResolutionNotes, request.UnfreezeWallet),
+            cancellationToken);
+        return NoContent();
     }
 }

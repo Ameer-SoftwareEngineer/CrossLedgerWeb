@@ -114,6 +114,17 @@ public class CreateTransferCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_propagates_wallet_frozen_from_the_domain()
+    {
+        _sourceWallet.Freeze("fraud review", Now);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<WalletFrozenException>();
+    }
+
+    [Fact]
     public async Task Handle_propagates_insufficient_funds_from_the_domain()
     {
         var handler = CreateHandler();

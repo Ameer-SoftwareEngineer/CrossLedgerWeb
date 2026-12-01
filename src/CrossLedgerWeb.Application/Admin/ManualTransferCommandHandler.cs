@@ -1,7 +1,9 @@
 using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Exceptions;
+using CrossLedgerWeb.Domain.Exceptions;
 using CrossLedgerWeb.Domain.Security;
 using CrossLedgerWeb.Domain.ValueObjects;
+using CrossLedgerWeb.Domain.Wallets;
 using MediatR;
 
 namespace CrossLedgerWeb.Application.Admin;
@@ -35,6 +37,12 @@ public sealed class ManualTransferCommandHandler : IRequestHandler<ManualTransfe
     {
         var sourceOwnership = await _wallets.GetOwnershipAsync(request.SourceWalletId, cancellationToken)
             ?? throw new WalletNotFoundException(request.SourceWalletId);
+
+        // ManualTransferPoster posts via raw SQL (usp_PostTransfer), bypassing the Wallet
+        // aggregate entirely - Wallet.Post()'s own frozen guard never runs on this path,
+        // so it has to be checked explicitly here instead.
+        if (sourceOwnership.Status == WalletStatus.Frozen)
+            throw new WalletFrozenException(request.SourceWalletId, sourceOwnership.FrozenReason);
 
         var targetOwnership = await _wallets.GetOwnershipAsync(request.TargetWalletId, cancellationToken)
             ?? throw new WalletNotFoundException(request.TargetWalletId);

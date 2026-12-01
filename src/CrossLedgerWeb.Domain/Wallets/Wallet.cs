@@ -31,12 +31,17 @@ public sealed class Wallet
 
     public Money Balance => _entries.Aggregate(Money.Zero(Currency), (balance, entry) => balance + entry.SignedAmount);
 
+    public WalletStatus Status { get; private set; }
+    public DateTimeOffset? FrozenAt { get; private set; }
+    public string? FrozenReason { get; private set; }
+
     public Wallet(WalletId id, UserId ownerId, Currency currency, WalletKind kind = WalletKind.Customer)
     {
         Id = id;
         OwnerId = ownerId;
         Currency = currency;
         Kind = kind;
+        Status = WalletStatus.Active;
         LastModifiedAt = DateTimeOffset.UtcNow;
     }
 
@@ -46,10 +51,38 @@ public sealed class Wallet
     public LedgerEntry Credit(Money amount, TransferId transferId, DateTimeOffset postedAt) =>
         Post(LedgerDirection.Credit, amount, transferId, postedAt);
 
+    /// <summary>Raised by the fraud-monitoring agent (or an admin resolving a fraud flag) -
+    /// blocks only outbound movement. Credits still land while frozen (e.g. a refund), so
+    /// freezing a wallet never strands money that was already in flight toward it.</summary>
+    public void Freeze(string reason, DateTimeOffset frozenAt)
+    {
+        if (Status != WalletStatus.Active)
+            throw new InvalidWalletStateException(Id, Status, "freeze");
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("A wallet freeze requires a reason.", nameof(reason));
+
+        Status = WalletStatus.Frozen;
+        FrozenAt = frozenAt;
+        FrozenReason = reason;
+    }
+
+    public void Unfreeze()
+    {
+        if (Status != WalletStatus.Frozen)
+            throw new InvalidWalletStateException(Id, Status, "unfreeze");
+
+        Status = WalletStatus.Active;
+        FrozenAt = null;
+        FrozenReason = null;
+    }
+
     private LedgerEntry Post(LedgerDirection direction, Money amount, TransferId transferId, DateTimeOffset postedAt)
     {
         if (amount.Currency != Currency)
             throw new CurrencyMismatchException(Currency, amount.Currency);
+
+        if (direction == LedgerDirection.Debit && Status == WalletStatus.Frozen)
+            throw new WalletFrozenException(Id, FrozenReason);
 
         // Customer and Card wallets must never overdraw; SystemClearing, PayoutReserve
         // and MerchantSettlement are internal settlement accounts that legitimately run

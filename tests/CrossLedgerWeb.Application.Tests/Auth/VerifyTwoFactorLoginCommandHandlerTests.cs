@@ -33,6 +33,9 @@ public class VerifyTwoFactorLoginCommandHandlerTests
             .ReturnsAsync(new UserProfile(User, "user@example.com", ["Customer"], RegistrationStatus.Approved));
         _tokenIssuer.Setup(x => x.IssueTokens(User, "user@example.com", It.Is<IReadOnlyList<string>>(r => r.Contains("Customer"))))
             .Returns(new LoginResult("jwt", Now.AddMinutes(15), "refresh", Now.AddDays(30)));
+        _auditLog
+            .Setup(x => x.ListRecentForUserAsync(It.IsAny<UserId>(), It.IsAny<SecurityEventType>(), It.IsAny<bool>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SecurityAuditEventOrigin>());
     }
 
     private VerifyTwoFactorLoginCommandHandler CreateHandler() => new(
@@ -219,5 +222,63 @@ public class VerifyTwoFactorLoginCommandHandlerTests
 
         result.TrustedDeviceToken.Should().BeNull();
         _trustedDevices.Verify(x => x.Add(It.IsAny<TrustedDevice>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_writes_a_new_device_login_event_when_the_ip_and_user_agent_combination_has_never_been_seen()
+    {
+        _requestContext.SetupGet(x => x.IpAddress).Returns("203.0.113.5");
+        _requestContext.SetupGet(x => x.UserAgent).Returns("Mozilla/5.0 Chrome");
+        _auditLog
+            .Setup(x => x.ListRecentForUserAsync(User, SecurityEventType.TwoFactorChallenge, true, 20, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<SecurityAuditEventOrigin>());
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        _auditLog.Verify(x => x.RecordAsync(
+            It.Is<SecurityAuditEvent>(e => e.UserId == User && e.EventType == SecurityEventType.NewDeviceLoginDetected),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_does_not_write_a_new_device_login_event_when_the_ip_and_user_agent_combination_was_seen_before()
+    {
+        _requestContext.SetupGet(x => x.IpAddress).Returns("203.0.113.5");
+        _requestContext.SetupGet(x => x.UserAgent).Returns("Mozilla/5.0 Chrome");
+        _auditLog
+            .Setup(x => x.ListRecentForUserAsync(User, SecurityEventType.TwoFactorChallenge, true, 20, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new SecurityAuditEventOrigin(User, User.ToString(), "203.0.113.5", "Mozilla/5.0 Chrome", SecurityEventType.TwoFactorChallenge, Now.AddDays(-1))]);
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        _auditLog.Verify(x => x.RecordAsync(
+            It.Is<SecurityAuditEvent>(e => e.EventType == SecurityEventType.NewDeviceLoginDetected),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_still_records_the_existing_two_factor_challenge_event_unchanged_alongside_the_new_device_event()
+    {
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        _auditLog.Verify(x => x.RecordAsync(
+            It.Is<SecurityAuditEvent>(e => e.UserId == User && e.EventType == SecurityEventType.TwoFactorChallenge && e.Succeeded),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

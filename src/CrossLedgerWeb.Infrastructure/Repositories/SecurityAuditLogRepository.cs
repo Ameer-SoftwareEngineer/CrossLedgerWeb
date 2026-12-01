@@ -1,6 +1,7 @@
 using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Admin;
 using CrossLedgerWeb.Domain.Security;
+using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,5 +46,26 @@ public sealed class SecurityAuditLogRepository : ISecurityAuditLogRepository
             .ToListAsync(cancellationToken);
 
         return new SecurityAuditEventPage(page, totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<IReadOnlyList<SecurityAuditEventOrigin>> ListRecentForUserAsync(
+        UserId userId, SecurityEventType eventType, bool succeededOnly, int limit, CancellationToken cancellationToken) =>
+        await _db.SecurityAuditEvents
+            .Where(e => e.UserId == userId && e.EventType == eventType && (!succeededOnly || e.Succeeded))
+            .OrderByDescending(e => e.OccurredAt)
+            .Take(limit)
+            .Select(e => new SecurityAuditEventOrigin(e.UserId, e.Subject, e.IpAddress, e.UserAgent, e.EventType, e.OccurredAt))
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<SecurityAuditEventOrigin>> ListInWindowAsync(
+        IReadOnlyCollection<SecurityEventType> eventTypes, bool? succeeded, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        var query = _db.SecurityAuditEvents.Where(e => eventTypes.Contains(e.EventType) && e.OccurredAt >= since);
+        if (succeeded is { } s)
+            query = query.Where(e => e.Succeeded == s);
+
+        return await query
+            .Select(e => new SecurityAuditEventOrigin(e.UserId, e.Subject, e.IpAddress, e.UserAgent, e.EventType, e.OccurredAt))
+            .ToListAsync(cancellationToken);
     }
 }

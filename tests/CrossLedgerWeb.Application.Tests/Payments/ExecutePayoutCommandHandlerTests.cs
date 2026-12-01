@@ -148,6 +148,19 @@ public class ExecutePayoutCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_propagates_wallet_frozen_from_the_domain_before_any_provider_is_contacted()
+    {
+        _sourceWallet.Freeze("fraud review", Now);
+        var provider = Provider(ProviderCode.Simulated, new PayoutResult(ProviderCode.Simulated, PayoutOutcome.Accepted, "ref", null));
+        var handler = CreateHandler(provider.Object);
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<WalletFrozenException>();
+        provider.Verify(x => x.ExecuteAsync(It.IsAny<PayoutRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task Handle_propagates_insufficient_funds_from_the_domain_before_any_provider_is_contacted()
     {
         var provider = Provider(ProviderCode.Simulated, new PayoutResult(ProviderCode.Simulated, PayoutOutcome.Accepted, "ref", null));

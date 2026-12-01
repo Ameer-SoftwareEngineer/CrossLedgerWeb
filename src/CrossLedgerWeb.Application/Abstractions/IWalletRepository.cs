@@ -24,4 +24,4 @@ public interface IWalletRepository
     void Add(Wallet wallet);
 }
 
-public sealed record WalletOwnership(UserId OwnerId, Currency Currency);
+public sealed record WalletOwnership(UserId OwnerId, Currency Currency, WalletStatus Status = WalletStatus.Active, string? FrozenReason = null);

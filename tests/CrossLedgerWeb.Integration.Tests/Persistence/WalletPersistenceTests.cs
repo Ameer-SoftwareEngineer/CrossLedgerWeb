@@ -105,4 +105,27 @@ public sealed class WalletPersistenceTests : IDisposable
         entry.Amount.Should().Be(new Money(100m, Usd));
         entry.SignedAmount.Should().Be(new Money(100m, Usd));
     }
+
+    [Fact]
+    public async Task A_frozen_wallets_status_and_freeze_fields_round_trip_through_ef_core()
+    {
+        var walletId = WalletId.New();
+        var frozenAt = DateTimeOffset.UtcNow;
+
+        await using (var writeContext = new CrossLedgerWebDbContext(_options, TestDataProtection.Provider))
+        {
+            var wallet = new Wallet(walletId, UserId.New(), Usd);
+            wallet.Freeze("fraud review", frozenAt);
+
+            writeContext.Wallets.Add(wallet);
+            await writeContext.SaveChangesAsync();
+        }
+
+        await using var readContext = new CrossLedgerWebDbContext(_options, TestDataProtection.Provider);
+        var reloaded = await new WalletRepository(readContext).GetByIdAsync(walletId, CancellationToken.None);
+
+        reloaded!.Status.Should().Be(WalletStatus.Frozen);
+        reloaded.FrozenAt.Should().Be(frozenAt);
+        reloaded.FrozenReason.Should().Be("fraud review");
+    }
 }

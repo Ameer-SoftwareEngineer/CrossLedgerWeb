@@ -35,10 +35,10 @@ public sealed class WalletRepository : IWalletRepository
     {
         var match = await _db.Wallets.AsNoTracking()
             .Where(w => w.Id == id)
-            .Select(w => new { w.OwnerId, w.Currency })
+            .Select(w => new { w.OwnerId, w.Currency, w.Status, w.FrozenReason })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return match is null ? null : new WalletOwnership(match.OwnerId, match.Currency);
+        return match is null ? null : new WalletOwnership(match.OwnerId, match.Currency, match.Status, match.FrozenReason);
     }
 
     public void Add(Wallet wallet) => _db.Wallets.Add(wallet);

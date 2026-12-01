@@ -110,4 +110,74 @@ public class WalletTests
         wallet.Entries.Should().HaveCount(2);
         wallet.Entries.Should().OnlyHaveUniqueItems(e => e.Id);
     }
+
+    [Fact]
+    public void Freezing_a_wallet_blocks_a_subsequent_debit()
+    {
+        var wallet = NewWallet();
+        wallet.Credit(new Money(50m, Usd), TransferId.New(), Now);
+        wallet.Freeze("fraud review", Now);
+
+        var act = () => wallet.Debit(new Money(10m, Usd), TransferId.New(), Now);
+
+        act.Should().Throw<WalletFrozenException>();
+    }
+
+    [Fact]
+    public void Freezing_a_wallet_does_not_block_a_credit()
+    {
+        var wallet = NewWallet();
+        wallet.Freeze("fraud review", Now);
+
+        wallet.Credit(new Money(10m, Usd), TransferId.New(), Now);
+
+        wallet.Balance.Amount.Should().Be(10m);
+    }
+
+    [Fact]
+    public void Freezing_an_already_frozen_wallet_throws()
+    {
+        var wallet = NewWallet();
+        wallet.Freeze("fraud review", Now);
+
+        var act = () => wallet.Freeze("another reason", Now);
+
+        act.Should().Throw<InvalidWalletStateException>();
+    }
+
+    [Fact]
+    public void Freeze_requires_a_non_empty_reason()
+    {
+        var wallet = NewWallet();
+
+        var act = () => wallet.Freeze("   ", Now);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Unfreezing_an_active_wallet_throws()
+    {
+        var wallet = NewWallet();
+
+        var act = () => wallet.Unfreeze();
+
+        act.Should().Throw<InvalidWalletStateException>();
+    }
+
+    [Fact]
+    public void Unfreeze_restores_debit_ability_and_clears_the_freeze_fields()
+    {
+        var wallet = NewWallet();
+        wallet.Credit(new Money(50m, Usd), TransferId.New(), Now);
+        wallet.Freeze("fraud review", Now);
+
+        wallet.Unfreeze();
+        wallet.Debit(new Money(10m, Usd), TransferId.New(), Now);
+
+        wallet.Status.Should().Be(WalletStatus.Active);
+        wallet.FrozenAt.Should().BeNull();
+        wallet.FrozenReason.Should().BeNull();
+        wallet.Balance.Amount.Should().Be(40m);
+    }
 }

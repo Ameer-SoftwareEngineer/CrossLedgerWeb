@@ -11,4 +11,15 @@ namespace CrossLedgerWeb.Application.Abstractions;
 public interface ILedgerEntryReader
 {
     Task<IReadOnlyList<LedgerEntryDetail>> GetByTransferIdAsync(TransferId transferId, CancellationToken cancellationToken);
+
+    /// <summary>Every outbound (Debit) entry posted at/after <paramref name="since"/>,
+    /// restricted to Customer-kind wallets only - VelocitySpikeDetector's own read.
+    /// SystemClearing/PayoutReserve/MerchantSettlement wallets legitimately move money on
+    /// every single transfer and would swamp any threshold, and Card-kind wallets are
+    /// deliberately excluded too (freezing one could let an uncaught WalletFrozenException
+    /// escape the Stripe capture webhook path - see RunFraudDetectionCycleCommandHandler's
+    /// own doc comment).</summary>
+    Task<IReadOnlyList<OutboundLedgerActivity>> ListOutboundActivitySinceAsync(DateTimeOffset since, CancellationToken cancellationToken);
 }
+
+public sealed record OutboundLedgerActivity(WalletId WalletId, UserId OwnerId, decimal Amount, string CurrencyCode, DateTimeOffset PostedAt);

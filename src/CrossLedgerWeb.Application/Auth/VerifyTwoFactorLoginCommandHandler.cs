@@ -105,7 +105,26 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
             throw new InvalidTwoFactorCodeException();
         }
 
+        // Read BEFORE this login's own success row is written below, so it only ever
+        // sees prior logins - no off-by-one filtering needed to exclude the current one.
+        var priorLogins = await _auditLog.ListRecentForUserAsync(
+            userId, SecurityEventType.TwoFactorChallenge, succeededOnly: true, limit: 20, cancellationToken);
+
         await RecordAsync(userId, succeeded: true, failureReason: null, cancellationToken);
+
+        // Cheap, no external calls - a signal for the async fraud agent to act on, not a
+        // blocking check. A brand-new device already had to clear full TOTP/SMS 2FA to
+        // get here (it can't have a trusted-device token yet), so this never re-gates an
+        // already-enforced login; it just leaves a distinctly-tagged, queryable event.
+        var seenBefore = priorLogins.Any(e => e.IpAddress == _requestContext.IpAddress && e.UserAgent == _requestContext.UserAgent);
+        if (!seenBefore)
+        {
+            await _auditLog.RecordAsync(
+                new SecurityAuditEvent(
+                    SecurityAuditEventId.New(), userId, userId.ToString(), SecurityEventType.NewDeviceLoginDetected, succeeded: true,
+                    failureReason: null, _requestContext.IpAddress, _requestContext.UserAgent, now),
+                cancellationToken);
+        }
 
         var profile = await _identity.GetProfileAsync(userId, cancellationToken)
             ?? throw new InvalidCredentialsException();

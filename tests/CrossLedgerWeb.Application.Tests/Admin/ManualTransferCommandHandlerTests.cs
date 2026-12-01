@@ -77,6 +77,23 @@ public class ManualTransferCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_throws_when_the_source_wallet_is_frozen()
+    {
+        _wallets.Setup(x => x.GetOwnershipAsync(_sourceWalletId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WalletOwnership(UserId.New(), Usd, WalletStatus.Frozen, "fraud review"));
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<WalletFrozenException>();
+        _poster.Verify(
+            x => x.PostAsync(
+                It.IsAny<TransferId>(), It.IsAny<WalletId>(), It.IsAny<WalletId>(), It.IsAny<WalletId>(), It.IsAny<WalletId>(),
+                It.IsAny<decimal>(), It.IsAny<Currency>(), It.IsAny<decimal>(), It.IsAny<Currency>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task Handle_propagates_insufficient_funds_from_the_poster()
     {
         _poster

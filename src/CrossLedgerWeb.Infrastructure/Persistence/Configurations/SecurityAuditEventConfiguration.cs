@@ -22,7 +22,11 @@ public sealed class SecurityAuditEventConfiguration : IEntityTypeConfiguration<S
         builder.Property(e => e.UserAgent).HasMaxLength(512);
         builder.Property(e => e.OccurredAt);
 
-        builder.HasIndex(e => e.UserId);
+        // Composite rather than a plain UserId index - serves ListRecentForUserAsync's
+        // OrderByDescending(OccurredAt).Take(limit) as an index-only operation (still
+        // covers a plain UserId lookup via leftmost-prefix). The separate OccurredAt
+        // index below still serves the admin console's global paged view.
+        builder.HasIndex(e => new { e.UserId, e.OccurredAt });
         builder.HasIndex(e => e.OccurredAt);
     }
 }

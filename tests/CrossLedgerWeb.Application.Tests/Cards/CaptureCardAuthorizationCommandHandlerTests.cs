@@ -1,6 +1,7 @@
 using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Cards;
 using CrossLedgerWeb.Domain.Cards;
+using CrossLedgerWeb.Domain.Exceptions;
 using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Domain.Wallets;
 using FluentAssertions;
@@ -169,5 +170,29 @@ public class CaptureCardAuthorizationCommandHandlerTests
         hold.AttemptedCaptureAmount.Should().Be(50m);
         hold.ManualReviewFlaggedAt.Should().Be(Now);
         wallet.Balance.Amount.Should().Be(25m);
+    }
+
+    [Fact]
+    public async Task Handle_lets_wallet_frozen_escape_uncaught_on_a_frozen_card_wallet()
+    {
+        // Documents a deliberate, known interaction (see Wallet.Freeze's own callers):
+        // only CaptureCardAuthorizationCommandHandler's InsufficientFundsException catch
+        // exists here - a frozen Card-kind wallet is never auto-frozen by the fraud agent
+        // (it only ever freezes Customer-kind wallets), but if a Card wallet were ever
+        // frozen by some other path, this confirms the capture path does NOT swallow it -
+        // it surfaces exactly like any other unexpected capture failure would.
+        var card = NewApprovedCard();
+        var hold = NewOpenHold(card.Id, heldAmount: 25m);
+        var wallet = new Wallet(card.CardWalletId, Owner, card.Currency, WalletKind.Card);
+        wallet.Credit(new Money(100m, card.Currency), TransferId.New(), Now.AddDays(-1));
+        wallet.Freeze("fraud review", Now);
+        var merchantWallet = new Wallet(WalletId.New(), UserId.New(), card.Currency, WalletKind.MerchantSettlement);
+        SetUp(card, hold, wallet, merchantWallet);
+
+        var handler = CreateHandler();
+        var act = () => handler.Handle(Command(capturedMinorUnits: 2500), CancellationToken.None);
+
+        await act.Should().ThrowAsync<WalletFrozenException>();
+        hold.HoldStatus.Should().Be(CardAuthorizationHoldStatus.Open);
     }
 }

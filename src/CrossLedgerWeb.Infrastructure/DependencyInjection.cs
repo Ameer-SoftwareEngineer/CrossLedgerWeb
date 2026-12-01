@@ -1,7 +1,9 @@
 using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Cards;
+using CrossLedgerWeb.Application.Fraud;
 using CrossLedgerWeb.Application.Payments;
 using CrossLedgerWeb.Infrastructure.Cards;
+using CrossLedgerWeb.Infrastructure.Fraud;
 using CrossLedgerWeb.Infrastructure.Fx;
 using CrossLedgerWeb.Infrastructure.Identity;
 using CrossLedgerWeb.Infrastructure.Ledger;
@@ -60,6 +62,18 @@ public static class DependencyInjection
 
         services.Configure<WebhookOptions>(configuration.GetSection(WebhookOptions.SectionName));
         services.AddHttpClient<IWebhookNotifier, WebhookNotifier>();
+
+        services.Configure<FraudDetectionOptions>(configuration.GetSection(FraudDetectionOptions.SectionName));
+        services.AddScoped<IFraudFlagRepository, FraudFlagRepository>();
+        services.AddScoped<IFraudDetector, ImpossibleTravelDetector>();
+        services.AddScoped<IFraudDetector, VelocitySpikeDetector>();
+        services.AddScoped<IFraudDetector, CredentialStuffingDetector>();
+        services.AddScoped<IFraudDetector, AdminAnomalyDetector>();
+        services.AddHttpClient<IGeoIpLookupService, IpApiGeoIpLookupService>(client =>
+        {
+            client.BaseAddress = new Uri("http://ip-api.com/");
+            client.Timeout = TimeSpan.FromSeconds(3);
+        });
 
         // CrossLedgerWebDbContext needs IDataProtectionProvider to encrypt TOTP secrets at
         // rest (specification 6.4). Locally this persists keys to the file system; in

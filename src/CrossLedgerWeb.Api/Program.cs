@@ -50,9 +50,11 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IRequestContextAccessor, HttpRequestContextAccessor>();
 
 builder.Services.AddSignalR();
+builder.Services.AddScoped<IFraudAlertBroadcaster, FraudAlertBroadcaster>();
 builder.Services.AddHostedService<FxRateBroadcastService>();
 builder.Services.AddHostedService<LedgerReconciliationBackgroundService>();
 builder.Services.AddHostedService<ExpireCardAuthorizationHoldsBackgroundService>();
+builder.Services.AddHostedService<FraudMonitoringBackgroundService>();
 
 // CrossLedgerFrontend runs on its own origin (a separate repo, a separate dev server
 // port) - without this, the browser blocks every call the Blazor WASM app makes here.
@@ -181,6 +183,7 @@ app.UseRateLimiter();
 app.MapControllers();
 
 app.MapHub<FxRateHub>("/hubs/fx-rates");
+app.MapHub<FraudAlertHub>("/hubs/fraud-alerts");
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }))
     .ExcludeFromDescription();

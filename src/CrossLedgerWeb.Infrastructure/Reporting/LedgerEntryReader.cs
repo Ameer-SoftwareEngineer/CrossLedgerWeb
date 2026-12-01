@@ -23,6 +23,13 @@ public sealed class LedgerEntryReader : ILedgerEntryReader
         ORDER BY PostedAt ASC, Id ASC;
         """;
 
+    private const string OutboundActivitySql = """
+        SELECT le.WalletId, w.OwnerId, le.Amount, le.CurrencyCode, le.PostedAt
+        FROM dbo.LedgerEntries le
+        JOIN dbo.Wallets w ON w.Id = le.WalletId
+        WHERE le.Direction = 'Debit' AND le.PostedAt >= @Since AND w.Kind = 'Customer';
+        """;
+
     private readonly string _connectionString;
 
     public LedgerEntryReader(IConfiguration configuration)
@@ -54,6 +61,20 @@ public sealed class LedgerEntryReader : ILedgerEntryReader
             .ToList();
     }
 
+    public async Task<IReadOnlyList<OutboundLedgerActivity>> ListOutboundActivitySinceAsync(DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+
+        var command = new CommandDefinition(OutboundActivitySql, new { Since = since }, cancellationToken: cancellationToken);
+        var rows = await connection.QueryAsync<OutboundActivityRow>(command);
+
+        return rows
+            .Select(row => new OutboundLedgerActivity(new WalletId(row.WalletId), new UserId(row.OwnerId), row.Amount, row.CurrencyCode, row.PostedAt))
+            .ToList();
+    }
+
     private sealed record LedgerEntryRow(
         Guid Id, Guid TransferId, Guid WalletId, string Direction, decimal Amount, string CurrencyCode, DateTimeOffset PostedAt, decimal SignedAmount);
+
+    private sealed record OutboundActivityRow(Guid WalletId, Guid OwnerId, decimal Amount, string CurrencyCode, DateTimeOffset PostedAt);
 }

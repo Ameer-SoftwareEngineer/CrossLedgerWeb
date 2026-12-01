@@ -17,6 +17,9 @@ public sealed class WalletConfiguration : IEntityTypeConfiguration<Wallet>
         builder.Property(w => w.Currency).HasConversion(new CurrencyConverter()).HasMaxLength(3).IsRequired();
         builder.Property(w => w.Kind).HasConversion<string>().HasMaxLength(20);
         builder.Property(w => w.LastModifiedAt);
+        builder.Property(w => w.Status).HasConversion<string>().HasMaxLength(20);
+        builder.Property(w => w.FrozenAt);
+        builder.Property(w => w.FrozenReason).HasMaxLength(256);
 
         // Balance is derived from Entries, never its own column (specification 2.1).
         builder.Ignore(w => w.Balance);

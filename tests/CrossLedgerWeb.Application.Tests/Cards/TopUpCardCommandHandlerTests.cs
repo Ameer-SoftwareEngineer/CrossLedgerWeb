@@ -82,6 +82,18 @@ public class TopUpCardCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_throws_when_the_funding_wallet_is_frozen()
+    {
+        _sourceWallet.Freeze("fraud review", Now);
+        _card.Approve();
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<WalletFrozenException>();
+    }
+
+    [Fact]
     public async Task Handle_throws_when_the_caller_does_not_own_the_funding_wallet()
     {
         var someoneElsesWallet = new Wallet(WalletId.New(), UserId.New(), Usd);
