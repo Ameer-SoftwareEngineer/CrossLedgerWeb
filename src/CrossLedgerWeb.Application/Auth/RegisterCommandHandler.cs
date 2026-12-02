@@ -7,14 +7,19 @@ namespace CrossLedgerWeb.Application.Auth;
 public sealed class RegisterCommandHandler : IRequestHandler<RegisterCommand, RegisterResult>
 {
     private readonly IIdentityService _identity;
+    private readonly IBotVerificationService _botVerification;
 
-    public RegisterCommandHandler(IIdentityService identity)
+    public RegisterCommandHandler(IIdentityService identity, IBotVerificationService botVerification)
     {
         _identity = identity;
+        _botVerification = botVerification;
     }
 
     public async Task<RegisterResult> Handle(RegisterCommand request, CancellationToken cancellationToken)
     {
+        if (!await _botVerification.VerifyAsync(request.BotVerificationToken, cancellationToken))
+            throw new BotVerificationFailedException();
+
         var details = new RegistrationDetails(
             request.Email,
             request.Password,

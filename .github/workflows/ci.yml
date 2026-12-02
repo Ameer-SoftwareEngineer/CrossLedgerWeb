@@ -25,6 +25,28 @@ jobs:
       - name: Restore
         run: dotnet restore CrossLedgerWeb.sln
 
+      # CrossLedgerWeb.LoadTests is deliberately excluded: NBomber 4.1.2's own MessagePack
+      # dependency carries several known advisories with no fix available short of a major,
+      # breaking NBomber upgrade - tracked as a known, accepted gap (not silently ignored)
+      # since this project is an NBomber load-testing tool, never built or run by the rest
+      # of this pipeline, not shipped code. Every other project is scanned and clean.
+      - name: Check for vulnerable NuGet packages
+        run: |
+          failed=0
+          for project in src/CrossLedgerWeb.Domain src/CrossLedgerWeb.Application src/CrossLedgerWeb.Infrastructure \
+                         src/CrossLedgerWeb.Providers src/CrossLedgerWeb.Api src/CrossLedgerWeb.Shared \
+                         tests/CrossLedgerWeb.Domain.Tests tests/CrossLedgerWeb.Application.Tests tests/CrossLedgerWeb.Integration.Tests; do
+            csproj=$(ls "$project"/*.csproj)
+            echo "::group::$csproj"
+            dotnet list "$csproj" package --vulnerable --include-transitive 2>&1 | tee -a vulnerable-packages.txt
+            echo "::endgroup::"
+          done
+          if grep -q "has the following vulnerable packages" vulnerable-packages.txt; then
+            echo "::error::Vulnerable NuGet packages detected - see the log above."
+            failed=1
+          fi
+          exit $failed
+
       - name: Build
         run: dotnet build CrossLedgerWeb.sln --no-restore --configuration Release
 

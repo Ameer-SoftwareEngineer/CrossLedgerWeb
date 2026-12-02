@@ -1,4 +1,5 @@
 using CrossLedgerWeb.Application.Abstractions;
+using CrossLedgerWeb.Application.Auth;
 using CrossLedgerWeb.Application.Cards;
 using CrossLedgerWeb.Application.Fraud;
 using CrossLedgerWeb.Application.Payments;
@@ -125,6 +126,13 @@ public static class DependencyInjection
         services.AddScoped<ISecurityAuditLogRepository, SecurityAuditLogRepository>();
         services.AddScoped<ISmsSender, DevLogSmsSender>();
         services.AddScoped<IEmailSender, DevLogEmailSender>();
+
+        services.Configure<BotVerificationOptions>(configuration.GetSection(BotVerificationOptions.SectionName));
+        services.AddScoped<DevNoOpBotVerificationService>();
+        services.AddHttpClient<HttpBotVerificationService>();
+        services.AddScoped<IBotVerificationService>(sp => sp.GetRequiredService<IOptions<BotVerificationOptions>>().Value.Enabled
+            ? sp.GetRequiredService<HttpBotVerificationService>()
+            : sp.GetRequiredService<DevNoOpBotVerificationService>());
     }
 
     private static void AddExchangeRateProviders(IServiceCollection services, IConfiguration configuration)

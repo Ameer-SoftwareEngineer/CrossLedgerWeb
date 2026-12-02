@@ -21,6 +21,7 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
     private readonly ISecurityAuditLogRepository _auditLog;
     private readonly IRequestContextAccessor _requestContext;
     private readonly IClock _clock;
+    private readonly IBotVerificationService _botVerification;
 
     public LoginCommandHandler(
         IIdentityService identity,
@@ -28,7 +29,8 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
         IJwtTokenGenerator jwtTokenGenerator,
         ISecurityAuditLogRepository auditLog,
         IRequestContextAccessor requestContext,
-        IClock clock)
+        IClock clock,
+        IBotVerificationService botVerification)
     {
         _identity = identity;
         _twoFactorCredentials = twoFactorCredentials;
@@ -36,10 +38,14 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
         _auditLog = auditLog;
         _requestContext = requestContext;
         _clock = clock;
+        _botVerification = botVerification;
     }
 
     public async Task<LoginChallengeResult> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
+        if (!await _botVerification.VerifyAsync(request.BotVerificationToken, cancellationToken))
+            throw new BotVerificationFailedException();
+
         var validation = await _identity.ValidateCredentialsAsync(request.Email, request.Password, cancellationToken);
 
         // Both branches below throw the SAME InvalidCredentialsException (401) rather than

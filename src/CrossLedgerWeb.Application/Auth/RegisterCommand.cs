@@ -19,6 +19,7 @@ public sealed record RegisterCommand(
     string ProofOfAddressDocumentType,
     string ProofOfAddressFileName,
     string ProofOfAddressContentType,
-    byte[] ProofOfAddressContent) : IRequest<RegisterResult>;
+    byte[] ProofOfAddressContent,
+    string? BotVerificationToken = null) : IRequest<RegisterResult>;
 
 public sealed record RegisterResult(UserId UserId, string Email);

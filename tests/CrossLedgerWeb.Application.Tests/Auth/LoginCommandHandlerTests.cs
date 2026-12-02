@@ -19,14 +19,17 @@ public class LoginCommandHandlerTests
     private readonly Mock<ISecurityAuditLogRepository> _auditLog = new();
     private readonly Mock<IRequestContextAccessor> _requestContext = new();
     private readonly Mock<IClock> _clock = new();
+    private readonly Mock<IBotVerificationService> _botVerification = new();
 
     public LoginCommandHandlerTests()
     {
         _clock.Setup(x => x.UtcNow).Returns(Now);
+        _botVerification.Setup(x => x.VerifyAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
     }
 
     private LoginCommandHandler CreateHandler() =>
-        new(_identity.Object, _twoFactorCredentials.Object, _jwt.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
+        new(_identity.Object, _twoFactorCredentials.Object, _jwt.Object, _auditLog.Object, _requestContext.Object, _clock.Object,
+            _botVerification.Object);
 
     private void SetUpValidCredentials(UserId userId, RegistrationStatus status = RegistrationStatus.Approved)
     {
@@ -88,6 +91,18 @@ public class LoginCommandHandlerTests
         result.RequiresSetup.Should().BeFalse();
         result.AvailableMethods.Should().BeEquivalentTo([TwoFactorMethods.Sms]);
         result.MaskedPhoneNumber.Should().Be("••••4567");
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_bot_verification_fails()
+    {
+        _botVerification.Setup(x => x.VerifyAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(new LoginCommand("user@example.com", "correct-password"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<BotVerificationFailedException>();
+        _identity.Verify(x => x.ValidateCredentialsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

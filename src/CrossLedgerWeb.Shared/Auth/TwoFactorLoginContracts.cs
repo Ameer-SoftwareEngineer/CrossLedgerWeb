@@ -7,7 +7,7 @@ public sealed record LoginChallengeResponse(
     IReadOnlyList<string> AvailableMethods,
     string? MaskedPhoneNumber);
 
-public sealed record SendLoginSmsCodeRequest(string ChallengeToken);
+public sealed record SendLoginSmsCodeRequest(string ChallengeToken, string? BotVerificationToken = null);
 
 /// <summary>Method is "Totp", "Sms" or "TrustedDevice". RememberDevice only has an
 /// effect on the Totp/Sms branches - see VerifyTwoFactorLoginCommand.</summary>

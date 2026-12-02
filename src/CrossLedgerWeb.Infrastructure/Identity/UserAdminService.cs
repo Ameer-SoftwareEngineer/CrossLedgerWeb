@@ -1,5 +1,6 @@
 using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Admin;
+using CrossLedgerWeb.Application.Auth;
 using CrossLedgerWeb.Domain.Auth;
 using CrossLedgerWeb.Domain.ValueObjects;
 using Microsoft.AspNetCore.Identity;
@@ -106,5 +107,16 @@ public sealed class UserAdminService : IUserAdminService
             return null;
 
         return new KycDocument(user.ProofOfAddressFileName, user.ProofOfAddressContentType, user.ProofOfAddressContent);
+    }
+
+    public async Task<IReadOnlyList<string>> GetAdminEmailsAsync(CancellationToken cancellationToken)
+    {
+        var admins = await _userManager.GetUsersInRoleAsync(Roles.Admin);
+
+        return admins
+            .Select(u => u.Email)
+            .Where(email => !string.IsNullOrWhiteSpace(email))
+            .Select(email => email!)
+            .ToList();
     }
 }

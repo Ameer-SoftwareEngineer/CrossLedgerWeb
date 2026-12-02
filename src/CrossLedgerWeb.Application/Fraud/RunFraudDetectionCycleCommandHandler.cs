@@ -4,6 +4,7 @@ using CrossLedgerWeb.Domain.Security;
 using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Domain.Wallets;
 using MediatR;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace CrossLedgerWeb.Application.Fraud;
@@ -43,6 +44,9 @@ public sealed class RunFraudDetectionCycleCommandHandler : IRequestHandler<RunFr
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClock _clock;
     private readonly IOptions<FraudDetectionOptions> _options;
+    private readonly IEmailSender _emailSender;
+    private readonly IUserAdminService _userAdmin;
+    private readonly ILogger<RunFraudDetectionCycleCommandHandler> _logger;
 
     public RunFraudDetectionCycleCommandHandler(
         IEnumerable<IFraudDetector> detectors,
@@ -53,7 +57,10 @@ public sealed class RunFraudDetectionCycleCommandHandler : IRequestHandler<RunFr
         IFraudAlertBroadcaster broadcaster,
         IUnitOfWork unitOfWork,
         IClock clock,
-        IOptions<FraudDetectionOptions> options)
+        IOptions<FraudDetectionOptions> options,
+        IEmailSender emailSender,
+        IUserAdminService userAdmin,
+        ILogger<RunFraudDetectionCycleCommandHandler> logger)
     {
         _detectors = detectors;
         _fraudFlags = fraudFlags;
@@ -64,6 +71,9 @@ public sealed class RunFraudDetectionCycleCommandHandler : IRequestHandler<RunFr
         _unitOfWork = unitOfWork;
         _clock = clock;
         _options = options;
+        _emailSender = emailSender;
+        _userAdmin = userAdmin;
+        _logger = logger;
     }
 
     public async Task<RunFraudDetectionCycleResult> Handle(RunFraudDetectionCycleCommand request, CancellationToken cancellationToken)
@@ -104,6 +114,9 @@ public sealed class RunFraudDetectionCycleCommandHandler : IRequestHandler<RunFr
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+            if (signal.Severity == FraudFlagSeverity.High)
+                await NotifyAdminsAsync(flag, cancellationToken);
+
             await _broadcaster.BroadcastAsync(
                 new FraudFlagRaisedNotification(
                     flag.Id.Value, flag.FlagType.ToString(), flag.Severity.ToString(), flag.Reason,
@@ -114,6 +127,48 @@ public sealed class RunFraudDetectionCycleCommandHandler : IRequestHandler<RunFr
         }
 
         return new RunFraudDetectionCycleResult(signals.Count, raisedCount);
+    }
+
+    /// <summary>High-severity only, fired once the flag and its auto-actions are already
+    /// durably committed (called right after SaveChangesAsync) - a notification failure
+    /// here must never be treated as the detection cycle itself failing, and one bad
+    /// admin address must never skip the rest, so there's a try/catch around the whole
+    /// block AND one per recipient. Still just DevLogEmailSender under the hood (no real
+    /// provider configured anywhere in this project) - this closes the "detection happened
+    /// but nobody outside the Admin Console heard about it" gap, not the separate
+    /// "nobody has a real inbox configured yet" gap.</summary>
+    private async Task NotifyAdminsAsync(FraudFlag flag, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var adminEmails = await _userAdmin.GetAdminEmailsAsync(cancellationToken);
+            var subject = $"[CrossLedger] High-severity fraud flag: {flag.FlagType}";
+            var body =
+                $"A High-severity fraud flag was just raised.\n\n" +
+                $"Type: {flag.FlagType}\n" +
+                $"Reason: {flag.Reason}\n" +
+                $"User: {flag.UserId?.Value.ToString() ?? "-"}\n" +
+                $"Wallet: {flag.WalletId?.Value.ToString() ?? "-"}\n" +
+                $"Auto-action taken: {flag.AutoActionTaken ?? "none"}\n" +
+                $"Raised at: {flag.RaisedAt:u}\n\n" +
+                "See Admin Console > Fraud & risk to review.";
+
+            foreach (var email in adminEmails)
+            {
+                try
+                {
+                    await _emailSender.SendAsync(email, subject, body, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Failed to send fraud-alert email to {AdminEmail} - continuing with the rest.", email);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to notify admins about fraud flag {FraudFlagId} - the flag itself is already saved.", flag.Id.Value);
+        }
     }
 
     private async Task<bool> RevokeActiveTrustedDevicesAsync(UserId userId, DateTimeOffset now, CancellationToken cancellationToken)

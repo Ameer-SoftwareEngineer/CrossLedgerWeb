@@ -42,6 +42,9 @@ param sqlAdminLogin string
 @secure()
 param sqlAdminPassword string
 
+@description('Source IPs/CIDR ranges allowed to reach the API app directly. Empty (the default) leaves the app unrestricted at the network level - fill this in with the real office/VPN/CI ranges before any real deploy. Authored, never enforced by this repo: see this file\'s own header comment.')
+param adminIpAllowList array = []
+
 var namePrefix = 'crossledger-${environmentName}'
 var sqlServerName = '${namePrefix}-sql'
 var sqlDatabaseName = 'CrossLedgerDatabase'
@@ -51,6 +54,16 @@ var staticWebAppName = '${namePrefix}-web'
 var keyVaultName = take('${namePrefix}-kv', 24)
 var logAnalyticsName = '${namePrefix}-logs'
 var appInsightsName = '${namePrefix}-insights'
+
+// Translates adminIpAllowList into the shape Microsoft.Web/sites expects. An empty list
+// (the default) produces an empty array, which Azure treats as "no restriction" - adding
+// this parameter is additive, not a behavior change by itself.
+var apiIpSecurityRestrictions = [for (ip, i) in adminIpAllowList: {
+  ipAddress: ip
+  action: 'Allow'
+  priority: 100 + i
+  name: 'allow-${i}'
+}]
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: logAnalyticsName
@@ -78,6 +91,23 @@ resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = {
     administratorLogin: sqlAdminLogin
     administratorLoginPassword: sqlAdminPassword
     version: '12.0'
+    minimalTlsVersion: '1.2'
+  }
+}
+
+// Microsoft Defender for SQL's alert policy - emails the subscription's account admins on
+// anomalous activity (SQL injection, brute force, unusual data access) detected server-side,
+// no extra resource (e.g. a storage account for raw scan output) required. Deliberately NOT
+// pairing this with Microsoft.Sql/servers/vulnerabilityAssessments - that resource requires
+// its own storage account to hold scan results, which this template doesn't otherwise need
+// and isn't worth provisioning just for this, the same "don't add a resource nothing else
+// uses" call already made for Redis/Functions/Service Bus above.
+resource sqlSecurityAlertPolicy 'Microsoft.Sql/servers/securityAlertPolicies@2023-08-01-preview' = {
+  parent: sqlServer
+  name: 'Default'
+  properties: {
+    state: 'Enabled'
+    emailAccountAdmins: true
   }
 }
 
@@ -130,6 +160,8 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
     httpsOnly: true
     siteConfig: {
       netFrameworkVersion: 'v8.0'
+      minTlsVersion: '1.2'
+      ipSecurityRestrictions: apiIpSecurityRestrictions
       appSettings: [
         {
           name: 'ConnectionStrings__Default'

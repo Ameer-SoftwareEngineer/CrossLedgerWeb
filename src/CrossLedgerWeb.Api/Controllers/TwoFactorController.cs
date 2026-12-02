@@ -104,7 +104,7 @@ public sealed class TwoFactorController : ControllerBase
     [EnableRateLimiting(RateLimiterPolicies.TotpVerification)]
     public async Task<IActionResult> SendLoginSms(SendLoginSmsCodeRequest request, CancellationToken cancellationToken)
     {
-        await _mediator.Send(new SendLoginSmsCodeCommand(request.ChallengeToken), cancellationToken);
+        await _mediator.Send(new SendLoginSmsCodeCommand(request.ChallengeToken, request.BotVerificationToken), cancellationToken);
         return NoContent();
     }
 

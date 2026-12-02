@@ -10,6 +10,14 @@ namespace CrossLedgerWeb.Application.Tests.Auth;
 public class RegisterCommandHandlerTests
 {
     private readonly Mock<IIdentityService> _identity = new();
+    private readonly Mock<IBotVerificationService> _botVerification = new();
+
+    public RegisterCommandHandlerTests()
+    {
+        _botVerification.Setup(x => x.VerifyAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+    }
+
+    private RegisterCommandHandler CreateHandler() => new(_identity.Object, _botVerification.Object);
 
     [Fact]
     public async Task Handle_returns_the_new_user_id_on_success()
@@ -17,7 +25,7 @@ public class RegisterCommandHandlerTests
         var userId = UserId.New();
         _identity.Setup(x => x.RegisterAsync(It.IsAny<RegistrationDetails>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RegistrationOutcome.Success(userId));
-        var handler = new RegisterCommandHandler(_identity.Object);
+        var handler = CreateHandler();
 
         var result = await handler.Handle(ValidCommand(), CancellationToken.None);
 
@@ -30,11 +38,23 @@ public class RegisterCommandHandlerTests
     {
         _identity.Setup(x => x.RegisterAsync(It.IsAny<RegistrationDetails>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RegistrationOutcome.Failure(["Email already taken"]));
-        var handler = new RegisterCommandHandler(_identity.Object);
+        var handler = CreateHandler();
 
         var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
 
         await act.Should().ThrowAsync<RegistrationFailedException>();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_bot_verification_fails()
+    {
+        _botVerification.Setup(x => x.VerifyAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<BotVerificationFailedException>();
+        _identity.Verify(x => x.RegisterAsync(It.IsAny<RegistrationDetails>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private static RegisterCommand ValidCommand() => new(

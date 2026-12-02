@@ -2,7 +2,7 @@ using MediatR;
 
 namespace CrossLedgerWeb.Application.Auth;
 
-public sealed record LoginCommand(string Email, string Password) : IRequest<LoginChallengeResult>;
+public sealed record LoginCommand(string Email, string Password, string? BotVerificationToken = null) : IRequest<LoginChallengeResult>;
 
 /// <summary>Login never returns tokens directly any more - 2FA is mandatory
 /// (specification 9), so credentials alone only earn a short-lived challenge. RequiresSetup

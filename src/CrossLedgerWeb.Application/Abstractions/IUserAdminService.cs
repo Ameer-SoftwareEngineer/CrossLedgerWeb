@@ -24,4 +24,10 @@ public interface IUserAdminService
     Task<bool> RejectRegistrationAsync(UserId userId, CancellationToken cancellationToken);
 
     Task<KycDocument?> GetKycDocumentAsync(UserId userId, CancellationToken cancellationToken);
+
+    /// <summary>Every Admin-role user's email - the "who to notify" list for the fraud
+    /// agent's High-severity alert email (RunFraudDetectionCycleCommandHandler). No caller
+    /// needs anything more than the email, so this returns that directly rather than full
+    /// UserSummary rows.</summary>
+    Task<IReadOnlyList<string>> GetAdminEmailsAsync(CancellationToken cancellationToken);
 }

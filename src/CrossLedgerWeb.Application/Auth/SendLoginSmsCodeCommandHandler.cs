@@ -8,15 +8,21 @@ public sealed class SendLoginSmsCodeCommandHandler : IRequestHandler<SendLoginSm
 {
     private readonly ITwoFactorChallengeTokenValidator _challengeValidator;
     private readonly IIdentityService _identity;
+    private readonly IBotVerificationService _botVerification;
 
-    public SendLoginSmsCodeCommandHandler(ITwoFactorChallengeTokenValidator challengeValidator, IIdentityService identity)
+    public SendLoginSmsCodeCommandHandler(
+        ITwoFactorChallengeTokenValidator challengeValidator, IIdentityService identity, IBotVerificationService botVerification)
     {
         _challengeValidator = challengeValidator;
         _identity = identity;
+        _botVerification = botVerification;
     }
 
     public async Task Handle(SendLoginSmsCodeCommand request, CancellationToken cancellationToken)
     {
+        if (!await _botVerification.VerifyAsync(request.BotVerificationToken, cancellationToken))
+            throw new BotVerificationFailedException();
+
         var validation = _challengeValidator.Validate(request.ChallengeToken);
         if (!validation.IsValid)
             throw new InvalidTwoFactorChallengeException();

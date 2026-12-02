@@ -20,4 +20,5 @@ public sealed class RegisterFormRequest
     public string Country { get; set; } = string.Empty;
     public string ProofOfAddressDocumentType { get; set; } = string.Empty;
     public IFormFile ProofOfAddress { get; set; } = null!;
+    public string? BotVerificationToken { get; set; }
 }

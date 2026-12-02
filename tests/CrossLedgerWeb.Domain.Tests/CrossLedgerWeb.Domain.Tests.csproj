@@ -16,6 +16,13 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
     <PackageReference Include="xunit" Version="2.5.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <!-- Transitive-dependency version overrides: Microsoft.NET.Test.Sdk's own dependency
+         chain pulls these two netstandard1.x-era compat packages at vulnerable versions
+         (GHSA-7jgj-8wvc-jh57, GHSA-cmhx-cq75-c4mj) - pinned to patched releases here since
+         NuGet always prefers the highest version any reference (direct or transitive)
+         asks for. -->
+    <PackageReference Include="System.Net.Http" Version="4.3.4" />
+    <PackageReference Include="System.Text.RegularExpressions" Version="4.3.1" />
   </ItemGroup>
 
   <ItemGroup>

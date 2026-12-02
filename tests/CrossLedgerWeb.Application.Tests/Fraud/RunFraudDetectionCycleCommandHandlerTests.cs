@@ -6,6 +6,7 @@ using CrossLedgerWeb.Domain.Security;
 using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Domain.Wallets;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 
@@ -25,6 +26,8 @@ public class RunFraudDetectionCycleCommandHandlerTests
     private readonly Mock<IFraudAlertBroadcaster> _broadcaster = new();
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
     private readonly Mock<IClock> _clock = new();
+    private readonly Mock<IEmailSender> _emailSender = new();
+    private readonly Mock<IUserAdminService> _userAdmin = new();
     private readonly FraudDetectionOptions _options = new();
 
     public RunFraudDetectionCycleCommandHandlerTests()
@@ -36,11 +39,13 @@ public class RunFraudDetectionCycleCommandHandlerTests
             .ReturnsAsync(false);
         _trustedDevices.Setup(x => x.GetByUserIdAsync(It.IsAny<UserId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<TrustedDevice>());
+        _userAdmin.Setup(x => x.GetAdminEmailsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<string>());
     }
 
     private RunFraudDetectionCycleCommandHandler CreateHandler() => new(
         new[] { _detector.Object }, _fraudFlags.Object, _trustedDevices.Object, _wallets.Object, _auditLog.Object,
-        _broadcaster.Object, _unitOfWork.Object, _clock.Object, Options.Create(_options));
+        _broadcaster.Object, _unitOfWork.Object, _clock.Object, Options.Create(_options), _emailSender.Object, _userAdmin.Object,
+        NullLogger<RunFraudDetectionCycleCommandHandler>.Instance);
 
     private void SetUpSignals(params FraudSignal[] signals) =>
         _detector.Setup(x => x.DetectAsync(It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
@@ -156,6 +161,64 @@ public class RunFraudDetectionCycleCommandHandlerTests
         await handler.Handle(new RunFraudDetectionCycleCommand(), CancellationToken.None);
 
         _fraudFlags.Verify(x => x.Add(It.Is<FraudFlag>(f => f.AutoActionTaken == "TrustedDevicesRevoked+WalletFrozen")), Times.Once);
+    }
+
+    [Fact]
+    public async Task High_severity_sends_one_email_per_admin()
+    {
+        _userAdmin.Setup(x => x.GetAdminEmailsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { "admin1@example.com", "admin2@example.com" });
+        SetUpSignals(new FraudSignal(FraudFlagType.ImpossibleTravel, FraudFlagSeverity.High, "reason", User, null, null));
+        var handler = CreateHandler();
+
+        await handler.Handle(new RunFraudDetectionCycleCommand(), CancellationToken.None);
+
+        _emailSender.Verify(x => x.SendAsync("admin1@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _emailSender.Verify(x => x.SendAsync("admin2@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Medium_and_low_severity_send_no_email()
+    {
+        _userAdmin.Setup(x => x.GetAdminEmailsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new[] { "admin@example.com" });
+        SetUpSignals(
+            new FraudSignal(FraudFlagType.CredentialStuffing, FraudFlagSeverity.Medium, "reason 1", null, null, "203.0.113.1"),
+            new FraudSignal(FraudFlagType.VelocitySpike, FraudFlagSeverity.Low, "reason 2", User, Wallet, null));
+        var handler = CreateHandler();
+
+        await handler.Handle(new RunFraudDetectionCycleCommand(), CancellationToken.None);
+
+        _emailSender.Verify(x => x.SendAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task A_failed_send_to_one_admin_does_not_block_the_others_or_the_already_committed_flag()
+    {
+        _userAdmin.Setup(x => x.GetAdminEmailsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { "broken@example.com", "fine@example.com" });
+        _emailSender.Setup(x => x.SendAsync("broken@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("provider outage"));
+        SetUpSignals(new FraudSignal(FraudFlagType.ImpossibleTravel, FraudFlagSeverity.High, "reason", User, null, null));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new RunFraudDetectionCycleCommand(), CancellationToken.None);
+
+        result.RaisedFlagCount.Should().Be(1);
+        _fraudFlags.Verify(x => x.Add(It.IsAny<FraudFlag>()), Times.Once);
+        _emailSender.Verify(x => x.SendAsync("fine@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task A_failure_fetching_admin_emails_does_not_affect_the_already_committed_flag()
+    {
+        _userAdmin.Setup(x => x.GetAdminEmailsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("directory unavailable"));
+        SetUpSignals(new FraudSignal(FraudFlagType.ImpossibleTravel, FraudFlagSeverity.High, "reason", User, null, null));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new RunFraudDetectionCycleCommand(), CancellationToken.None);
+
+        result.RaisedFlagCount.Should().Be(1);
+        _fraudFlags.Verify(x => x.Add(It.IsAny<FraudFlag>()), Times.Once);
     }
 
     [Fact]

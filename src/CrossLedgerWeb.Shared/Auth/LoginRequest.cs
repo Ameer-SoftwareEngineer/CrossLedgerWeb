@@ -1,6 +1,6 @@
 namespace CrossLedgerWeb.Shared.Auth;
 
-public sealed record LoginRequest(string Email, string Password);
+public sealed record LoginRequest(string Email, string Password, string? BotVerificationToken = null);
 
 public sealed record TokenResponse(
     string AccessToken,

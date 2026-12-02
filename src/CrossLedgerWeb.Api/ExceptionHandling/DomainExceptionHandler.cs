@@ -58,6 +58,7 @@ public sealed class DomainExceptionHandler : IExceptionHandler
             ExchangeRateUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Exchange rate unavailable", "RATE_UNAVAILABLE"),
             SettlementWalletNotConfiguredException => (StatusCodes.Status500InternalServerError, "Settlement wallet not configured", "SETTLEMENT_WALLET_MISSING"),
             RegistrationFailedException => (StatusCodes.Status400BadRequest, "Registration failed", "REGISTRATION_FAILED"),
+            BotVerificationFailedException => (StatusCodes.Status403Forbidden, "Bot verification failed", "BOT_VERIFICATION_FAILED"),
             InvalidCredentialsException => (StatusCodes.Status401Unauthorized, "Invalid credentials", "INVALID_CREDENTIALS"),
             AccountPendingApprovalException => (StatusCodes.Status403Forbidden, "Account pending approval", "ACCOUNT_PENDING_APPROVAL"),
             AccountRegistrationRejectedException => (StatusCodes.Status403Forbidden, "Registration rejected", "ACCOUNT_REGISTRATION_REJECTED"),

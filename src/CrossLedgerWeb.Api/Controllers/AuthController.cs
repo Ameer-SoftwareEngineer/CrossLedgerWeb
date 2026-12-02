@@ -48,7 +48,8 @@ public sealed class AuthController : ControllerBase
             request.ProofOfAddressDocumentType,
             request.ProofOfAddress?.FileName ?? string.Empty,
             request.ProofOfAddress?.ContentType ?? string.Empty,
-            documentContent);
+            documentContent,
+            request.BotVerificationToken);
 
         var result = await _mediator.Send(command, cancellationToken);
 
@@ -63,7 +64,7 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType<LoginChallengeResponse>(StatusCodes.Status200OK)]
     public async Task<ActionResult<LoginChallengeResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new LoginCommand(request.Email, request.Password), cancellationToken);
+        var result = await _mediator.Send(new LoginCommand(request.Email, request.Password, request.BotVerificationToken), cancellationToken);
 
         return Ok(new LoginChallengeResponse(
             result.ChallengeToken, result.ChallengeExpiresAt, result.RequiresSetup, result.AvailableMethods, result.MaskedPhoneNumber));
@@ -84,7 +85,7 @@ public sealed class AuthController : ControllerBase
     [EnableRateLimiting(RateLimiterPolicies.TotpVerification)]
     public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest request, CancellationToken cancellationToken)
     {
-        await _mediator.Send(new RequestPasswordResetCommand(request.Email), cancellationToken);
+        await _mediator.Send(new RequestPasswordResetCommand(request.Email, request.BotVerificationToken), cancellationToken);
         return NoContent();
     }
 
