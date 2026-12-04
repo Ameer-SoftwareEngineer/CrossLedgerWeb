@@ -19,4 +19,12 @@ public static class RateLimiterPolicies
     /// exploit, just bounding how fast an already-authenticated Admin token can be used to
     /// hammer these endpoints.</summary>
     public const string AdminAction = "admin-action";
+
+    /// <summary>Transfers, payouts, wallets and cards - every endpoint that moves or
+    /// exposes money. Keyed per-user like AdminAction (an authenticated caller always has
+    /// a sub claim here), and generous enough (20/min) not to interfere with normal use -
+    /// this bounds abuse of an authenticated token, it doesn't replace
+    /// Limits:RollingTransferLimitPerDay or the new per-transaction maximum, which are the
+    /// actual business controls on how much money can move.</summary>
+    public const string MoneyMovement = "money-movement";
 }

@@ -8,10 +8,15 @@ public static class TwoFactorMethods
     public const string Totp = "Totp";
     public const string Sms = "Sms";
 
+    /// <summary>The fallback for a user who has lost whatever device Totp/Sms needs -
+    /// offered on the ChooseMethod screen like Totp/Sms, unlike TrustedDevice below.
+    /// Each of the ten codes issued at enrolment (RecoveryCodeGenerator) is single-use.</summary>
+    public const string RecoveryCode = "RecoveryCode";
+
     /// <summary>Not offered on the ChooseMethod screen and deliberately excluded from
     /// All - the client submits it silently, on its own, right after a fresh login
     /// challenge, never as something the user picks from a list.</summary>
     public const string TrustedDevice = "TrustedDevice";
 
-    public static readonly IReadOnlyList<string> All = [Totp, Sms];
+    public static readonly IReadOnlyList<string> All = [Totp, Sms, RecoveryCode];
 }

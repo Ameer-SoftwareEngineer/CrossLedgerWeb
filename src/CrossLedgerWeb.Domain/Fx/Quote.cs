@@ -28,6 +28,14 @@ public sealed class Quote
     public DateTimeOffset IssuedAt { get; }
     public DateTimeOffset ExpiresAt { get; }
 
+    /// <summary>Set the first (and only) time this quote is actually posted through
+    /// TransferPoster.Post - a quote is single-use even within its validity window, so
+    /// the same locked rate can't be redeemed twice by minting a fresh Idempotency-Key
+    /// per call.</summary>
+    public DateTimeOffset? UsedAt { get; private set; }
+
+    public bool IsUsed => UsedAt is not null;
+
     public Quote(
         QuoteId id,
         Currency fromCurrency,
@@ -71,7 +79,8 @@ public sealed class Quote
         decimal spreadRate,
         decimal customerRate,
         DateTimeOffset issuedAt,
-        DateTimeOffset expiresAt)
+        DateTimeOffset expiresAt,
+        DateTimeOffset? usedAt)
     {
         Id = id;
         FromCurrency = fromCurrency;
@@ -81,22 +90,41 @@ public sealed class Quote
         CustomerRate = customerRate;
         IssuedAt = issuedAt;
         ExpiresAt = expiresAt;
+        UsedAt = usedAt;
     }
 
     public bool IsExpired(DateTimeOffset asOf) => asOf > ExpiresAt;
 
     /// <summary>Converts an amount in <see cref="FromCurrency"/> into <see cref="ToCurrency"/>
     /// at <see cref="CustomerRate"/>. Throws <see cref="QuoteExpiredException"/> rather than
-    /// silently applying a stale rate.</summary>
+    /// silently applying a stale rate, and <see cref="QuoteAlreadyUsedException"/> rather
+    /// than letting an already-redeemed quote convert a second time. A pure calculation -
+    /// it does not itself mark the quote used; <see cref="MarkUsed"/> is called separately,
+    /// by the caller that actually commits the result (see TransferPoster.Post), so a
+    /// failed attempt elsewhere can never burn a quote it didn't successfully spend.</summary>
     public Money Convert(Money sourceAmount, DateTimeOffset asOf)
     {
         if (sourceAmount.Currency != FromCurrency)
             throw new CurrencyMismatchException(FromCurrency, sourceAmount.Currency);
+
+        if (IsUsed)
+            throw new QuoteAlreadyUsedException(Id);
 
         if (IsExpired(asOf))
             throw new QuoteExpiredException(Id, ExpiresAt, asOf);
 
         var converted = Math.Round(sourceAmount.Amount * CustomerRate, ToCurrency.DecimalPlaces, MidpointRounding.ToEven);
         return new Money(converted, ToCurrency);
+    }
+
+    /// <summary>Marks this quote spent. Idempotent calls aren't the intent here -
+    /// calling this twice is itself the bug single-use enforcement exists to catch, so
+    /// it throws the same as a second Convert would.</summary>
+    public void MarkUsed(DateTimeOffset usedAt)
+    {
+        if (IsUsed)
+            throw new QuoteAlreadyUsedException(Id);
+
+        UsedAt = usedAt;
     }
 }

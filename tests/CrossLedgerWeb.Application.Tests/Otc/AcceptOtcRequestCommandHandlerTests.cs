@@ -59,12 +59,15 @@ public class AcceptOtcRequestCommandHandlerTests
     [Fact]
     public async Task Handle_posts_the_transfer_at_the_desk_rate_and_marks_the_request_accepted()
     {
+        // Computed before Handle runs - the handler's own post now marks _quote used
+        // (single-use enforcement), so calling Convert on it afterward would throw.
+        var expectedTargetAmount = _quote.Convert(new Money(10_000m, Usd), Now);
         var handler = CreateHandler();
 
         var result = await handler.Handle(ValidCommand(), CancellationToken.None);
 
         result.SourceAmount.Should().Be(new Money(10_000m, Usd));
-        result.TargetAmount.Should().Be(_quote.Convert(new Money(10_000m, Usd), Now));
+        result.TargetAmount.Should().Be(expectedTargetAmount);
         _targetWallet.Balance.Should().Be(result.TargetAmount);
         _otcRequest.Status.Should().Be(OtcRequestStatus.Accepted);
         _otcRequest.TransferId.Should().Be(result.TransferId.Value);

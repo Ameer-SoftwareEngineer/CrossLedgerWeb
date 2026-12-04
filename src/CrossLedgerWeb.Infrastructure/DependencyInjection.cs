@@ -2,6 +2,7 @@ using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Auth;
 using CrossLedgerWeb.Application.Cards;
 using CrossLedgerWeb.Application.Fraud;
+using CrossLedgerWeb.Application.Limits;
 using CrossLedgerWeb.Application.Payments;
 using CrossLedgerWeb.Infrastructure.Cards;
 using CrossLedgerWeb.Infrastructure.Fraud;
@@ -60,9 +61,16 @@ public static class DependencyInjection
         services.AddScoped<IManualTransferPoster, ManualTransferPoster>();
         services.AddScoped<ICardAuthorizationHoldReservation, CardAuthorizationHoldReservation>();
         services.AddSingleton<IClock, SystemClock>();
+        services.Configure<TransactionLimitsOptions>(configuration.GetSection(TransactionLimitsOptions.SectionName));
 
         services.Configure<WebhookOptions>(configuration.GetSection(WebhookOptions.SectionName));
-        services.AddHttpClient<IWebhookNotifier, WebhookNotifier>();
+
+        // AllowAutoRedirect: false - the SSRF guard in WebhookDestinationValidator
+        // checks the configured SubscriberUrl itself, but a redirect response from that
+        // (validated) destination could still point anywhere; without this the default
+        // HttpClientHandler would follow it there without ever re-validating.
+        services.AddHttpClient<IWebhookNotifier, WebhookNotifier>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
         services.Configure<FraudDetectionOptions>(configuration.GetSection(FraudDetectionOptions.SectionName));
         services.AddScoped<IFraudFlagRepository, FraudFlagRepository>();

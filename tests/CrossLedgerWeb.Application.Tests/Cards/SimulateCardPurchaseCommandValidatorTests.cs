@@ -1,13 +1,15 @@
 using CrossLedgerWeb.Application.Cards;
+using CrossLedgerWeb.Application.Limits;
 using CrossLedgerWeb.Domain.ValueObjects;
 using FluentAssertions;
 using FluentValidation.TestHelper;
+using Microsoft.Extensions.Options;
 
 namespace CrossLedgerWeb.Application.Tests.Cards;
 
 public class SimulateCardPurchaseCommandValidatorTests
 {
-    private readonly SimulateCardPurchaseCommandValidator _validator = new();
+    private readonly SimulateCardPurchaseCommandValidator _validator = new(Options.Create(new TransactionLimitsOptions()));
 
     private static SimulateCardPurchaseCommand ValidCommand() =>
         new(CardId.New(), UserId.New(), "Coffee Shop", 40m, "idem-key");
@@ -44,5 +46,13 @@ public class SimulateCardPurchaseCommandValidatorTests
         var command = ValidCommand() with { IdempotencyKey = "" };
 
         _validator.TestValidate(command).ShouldHaveValidationErrorFor(x => x.IdempotencyKey);
+    }
+
+    [Fact]
+    public void An_amount_above_the_configured_maximum_fails()
+    {
+        var command = ValidCommand() with { Amount = new TransactionLimitsOptions().MaxTransactionAmount + 0.01m };
+
+        _validator.TestValidate(command).ShouldHaveValidationErrorFor(x => x.Amount);
     }
 }

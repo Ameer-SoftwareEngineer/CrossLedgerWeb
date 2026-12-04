@@ -16,10 +16,20 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
     private static readonly TimeSpan UsedCodeRetention = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan TrustedDeviceValidity = TimeSpan.FromDays(30);
 
+    /// <summary>Mirrors Identity's own password-lockout shape (DependencyInjection.cs's
+    /// MaxFailedAccessAttempts = 5) for the 2FA step, which previously had no
+    /// account-level signal of its own - only the generic per-user/per-IP API rate
+    /// limit. Counts failures across every method (Totp/Sms/RecoveryCode all record the
+    /// same SecurityEventType.TwoFactorChallenge failure), since they're all guesses
+    /// against the same account.</summary>
+    private const int LockoutThreshold = 5;
+    private static readonly TimeSpan LockoutWindow = TimeSpan.FromMinutes(15);
+
     private readonly ITwoFactorChallengeTokenValidator _challengeValidator;
     private readonly IIdentityService _identity;
     private readonly ITwoFactorCredentialRepository _credentials;
     private readonly IUsedTotpCodeRepository _usedCodes;
+    private readonly IRecoveryCodeRepository _recoveryCodes;
     private readonly ITotpProvider _totp;
     private readonly ILoginTokenIssuer _tokenIssuer;
     private readonly ITrustedDeviceRepository _trustedDevices;
@@ -32,6 +42,7 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         IIdentityService identity,
         ITwoFactorCredentialRepository credentials,
         IUsedTotpCodeRepository usedCodes,
+        IRecoveryCodeRepository recoveryCodes,
         ITotpProvider totp,
         ILoginTokenIssuer tokenIssuer,
         ITrustedDeviceRepository trustedDevices,
@@ -43,6 +54,7 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         _identity = identity;
         _credentials = credentials;
         _usedCodes = usedCodes;
+        _recoveryCodes = recoveryCodes;
         _totp = totp;
         _tokenIssuer = tokenIssuer;
         _trustedDevices = trustedDevices;
@@ -59,6 +71,14 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
 
         var userId = validation.UserId!.Value;
         var now = _clock.UtcNow;
+
+        // Checked before evaluating the submitted code at all - a correct code
+        // presented after the threshold is already hit is still rejected, same as a
+        // correct password is still rejected once Identity's own lockout has tripped.
+        var recentFailures = await _auditLog.CountFailuresSinceAsync(
+            userId, SecurityEventType.TwoFactorChallenge, now - LockoutWindow, cancellationToken);
+        if (recentFailures >= LockoutThreshold)
+            throw new TwoFactorLockedOutException();
 
         if (request.Method == TwoFactorMethods.Totp)
         {
@@ -89,6 +109,19 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
                 throw new InvalidTwoFactorCodeException();
             }
         }
+        else if (request.Method == TwoFactorMethods.RecoveryCode)
+        {
+            var codes = await _recoveryCodes.GetByUserIdAsync(userId, cancellationToken);
+            var hash = RecoveryCodeGenerator.Hash(request.Code);
+            var match = codes.FirstOrDefault(c => !c.IsUsed && c.CodeHash == hash);
+            if (match is null)
+            {
+                await RecordAsync(userId, succeeded: false, "InvalidCode", cancellationToken);
+                throw new InvalidTwoFactorCodeException();
+            }
+
+            match.Consume(now);
+        }
         else if (request.Method == TwoFactorMethods.TrustedDevice)
         {
             var device = await _trustedDevices.GetByTokenHashAsync(RefreshTokenGenerator.Hash(request.Code), cancellationToken);
@@ -110,7 +143,13 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         var priorLogins = await _auditLog.ListRecentForUserAsync(
             userId, SecurityEventType.TwoFactorChallenge, succeededOnly: true, limit: 20, cancellationToken);
 
-        await RecordAsync(userId, succeeded: true, failureReason: null, cancellationToken);
+        // FailureReason is overloaded as a general free-text tag here, not just for
+        // failures - a recovery-code login is rarer and more sensitive than a normal
+        // Totp/Sms pass, so it's worth being able to pick out in the Admin Console's
+        // security timeline at a glance rather than looking identical to any other
+        // successful TwoFactorChallenge row.
+        var successTag = request.Method == TwoFactorMethods.RecoveryCode ? "RecoveryCodeUsed" : null;
+        await RecordAsync(userId, succeeded: true, successTag, cancellationToken);
 
         // Cheap, no external calls - a signal for the async fraud agent to act on, not a
         // blocking check. A brand-new device already had to clear full TOTP/SMS 2FA to
@@ -134,7 +173,7 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         // Only offered after an explicit Totp/Sms verification, never re-granted from an
         // already-trusted device - a 30-day grant is a fixed window from when the user
         // opted in, not a sliding one that silently renews itself forever.
-        if (request.RememberDevice && request.Method != TwoFactorMethods.TrustedDevice)
+        if (request.RememberDevice && request.Method != TwoFactorMethods.TrustedDevice && request.Method != TwoFactorMethods.RecoveryCode)
         {
             var rawToken = RefreshTokenGenerator.GenerateRawToken();
             var deviceLabel = TrustedDeviceLabeler.Describe(_requestContext.UserAgent);

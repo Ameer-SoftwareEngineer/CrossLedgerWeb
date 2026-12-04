@@ -68,4 +68,10 @@ public sealed class SecurityAuditLogRepository : ISecurityAuditLogRepository
             .Select(e => new SecurityAuditEventOrigin(e.UserId, e.Subject, e.IpAddress, e.UserAgent, e.EventType, e.OccurredAt))
             .ToListAsync(cancellationToken);
     }
+
+    public async Task<int> CountFailuresSinceAsync(
+        UserId userId, SecurityEventType eventType, DateTimeOffset since, CancellationToken cancellationToken) =>
+        await _db.SecurityAuditEvents.CountAsync(
+            e => e.UserId == userId && e.EventType == eventType && !e.Succeeded && e.OccurredAt >= since,
+            cancellationToken);
 }

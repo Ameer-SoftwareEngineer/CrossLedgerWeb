@@ -12,8 +12,12 @@ namespace CrossLedgerWeb.Domain.Ledger;
 public static class TransferPoster
 {
     /// <summary>Posts a transfer through an accepted <see cref="Quote"/> rather than a
-    /// raw amount — the quote itself rejects a stale rate via <see cref="Quote.Convert"/>,
-    /// so an expired quote can never reach the ledger.</summary>
+    /// raw amount — the quote itself rejects a stale or already-used rate via
+    /// <see cref="Quote.Convert"/>, so an expired or spent quote can never reach the
+    /// ledger. Marks the quote used only once Convert (and then the posting itself) has
+    /// actually succeeded — this is the one place both CreateTransferCommandHandler and
+    /// AcceptOtcRequestCommandHandler commit a quote, so single-use enforcement lives
+    /// here rather than being repeated in each handler.</summary>
     public static IReadOnlyList<LedgerEntry> Post(
         TransferId transferId,
         Quote quote,
@@ -26,9 +30,13 @@ public static class TransferPoster
     {
         var targetAmount = quote.Convert(sourceAmount, postedAt);
 
-        return Post(
+        var entries = Post(
             transferId, sourceWallet, fxSettlementSource, fxSettlementTarget, targetWallet,
             sourceAmount, targetAmount, postedAt);
+
+        quote.MarkUsed(postedAt);
+
+        return entries;
     }
 
     /// <summary>Posts a transfer with pre-computed amounts. Prefer the <see cref="Quote"/>

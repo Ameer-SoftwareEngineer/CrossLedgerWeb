@@ -25,6 +25,7 @@ public sealed class QuoteConfiguration : IEntityTypeConfiguration<Quote>
 
         builder.Property(q => q.IssuedAt);
         builder.Property(q => q.ExpiresAt);
+        builder.Property(q => q.UsedAt);
 
         builder.HasIndex(q => q.ExpiresAt);
     }

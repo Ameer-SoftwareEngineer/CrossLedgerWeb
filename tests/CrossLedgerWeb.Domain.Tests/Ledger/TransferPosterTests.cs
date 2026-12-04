@@ -60,6 +60,9 @@ public class TransferPosterTests
         var fxSettlementUsd = ClearingWallet(Usd);
         var fxSettlementPkr = ClearingWallet(Pkr);
         var quote = new Quote(QuoteId.New(), Usd, Pkr, midMarketRate: 279.90m, spreadRate: 0.005m, Now, TimeSpan.FromSeconds(30));
+        // Computed before Post runs - Post marks the quote used (single-use
+        // enforcement), so calling Convert on it afterward would throw.
+        var expectedTargetAmount = quote.Convert(new Money(100m, Usd), Now);
 
         var entries = TransferPoster.Post(
             TransferId.New(), quote,
@@ -68,8 +71,56 @@ public class TransferPosterTests
             postedAt: Now);
 
         entries.Should().HaveCount(4);
-        targetWallet.Balance.Should().Be(quote.Convert(new Money(100m, Usd), Now));
+        targetWallet.Balance.Should().Be(expectedTargetAmount);
         LedgerInvariants.AssertZeroSumPerCurrency(entries);
+    }
+
+    [Fact]
+    public void Posting_through_a_quote_marks_it_used_so_a_second_post_through_the_same_quote_throws()
+    {
+        var sourceWallet = CustomerWallet(Usd, openingBalance: 300m);
+        var targetWallet = CustomerWallet(Pkr);
+        var fxSettlementUsd = ClearingWallet(Usd);
+        var fxSettlementPkr = ClearingWallet(Pkr);
+        var quote = new Quote(QuoteId.New(), Usd, Pkr, midMarketRate: 279.90m, spreadRate: 0.005m, Now, TimeSpan.FromMinutes(5));
+
+        TransferPoster.Post(
+            TransferId.New(), quote,
+            sourceWallet, fxSettlementUsd, fxSettlementPkr, targetWallet,
+            sourceAmount: new Money(100m, Usd),
+            postedAt: Now);
+
+        quote.IsUsed.Should().BeTrue();
+
+        // A fresh Idempotency-Key on a second call must not let the same locked rate
+        // post a second time, even well within its validity window.
+        var act = () => TransferPoster.Post(
+            TransferId.New(), quote,
+            sourceWallet, fxSettlementUsd, fxSettlementPkr, targetWallet,
+            sourceAmount: new Money(100m, Usd),
+            postedAt: Now);
+
+        act.Should().Throw<QuoteAlreadyUsedException>();
+        sourceWallet.Balance.Amount.Should().Be(200m); // only the first transfer's debit took effect
+    }
+
+    [Fact]
+    public void A_failed_post_through_a_quote_does_not_mark_it_used()
+    {
+        var sourceWallet = CustomerWallet(Usd, openingBalance: 50m);
+        var targetWallet = CustomerWallet(Pkr);
+        var fxSettlementUsd = ClearingWallet(Usd);
+        var fxSettlementPkr = ClearingWallet(Pkr);
+        var quote = new Quote(QuoteId.New(), Usd, Pkr, midMarketRate: 279.90m, spreadRate: 0.005m, Now, TimeSpan.FromMinutes(5));
+
+        var act = () => TransferPoster.Post(
+            TransferId.New(), quote,
+            sourceWallet, fxSettlementUsd, fxSettlementPkr, targetWallet,
+            sourceAmount: new Money(100m, Usd), // exceeds the 50 USD opening balance
+            postedAt: Now);
+
+        act.Should().Throw<InsufficientFundsException>();
+        quote.IsUsed.Should().BeFalse();
     }
 
     [Fact]

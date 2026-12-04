@@ -27,6 +27,16 @@ public interface ISecurityAuditLogRepository
     /// window" step each group this one differently.</summary>
     Task<IReadOnlyList<SecurityAuditEventOrigin>> ListInWindowAsync(
         IReadOnlyCollection<SecurityEventType> eventTypes, bool? succeeded, DateTimeOffset since, CancellationToken cancellationToken);
+
+    /// <summary>This user's failed-event count in [since, now) for one event type -
+    /// VerifyTwoFactorLoginCommandHandler's lockout check needs only a count, not the
+    /// rows themselves, and neither ListRecentForUserAsync (no success/failure filter on
+    /// the returned rows) nor ListInWindowAsync (cross-user) fits that shape. Like
+    /// ListAsync/ListRecentForUserAsync/ListInWindowAsync (see FraudMonitoringPersistenceTests'
+    /// own comment), a DateTimeOffset comparison here doesn't translate under SQLite's EF
+    /// provider either - covered instead by VerifyTwoFactorLoginCommandHandlerTests'
+    /// mocked-repository lockout cases, not a SQLite persistence test.</summary>
+    Task<int> CountFailuresSinceAsync(UserId userId, SecurityEventType eventType, DateTimeOffset since, CancellationToken cancellationToken);
 }
 
 public sealed record SecurityAuditEventOrigin(

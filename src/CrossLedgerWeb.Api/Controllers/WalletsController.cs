@@ -6,12 +6,14 @@ using CrossLedgerWeb.Shared.Wallets;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CrossLedgerWeb.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/wallets")]
 [Authorize(Roles = Roles.Customer)]
+[EnableRateLimiting(RateLimiterPolicies.MoneyMovement)]
 public sealed class WalletsController : ControllerBase
 {
     private readonly IMediator _mediator;

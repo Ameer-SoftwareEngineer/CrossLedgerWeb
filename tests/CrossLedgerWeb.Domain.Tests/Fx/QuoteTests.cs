@@ -90,4 +90,49 @@ public class QuoteTests
 
         act.Should().Throw<CurrencyMismatchException>();
     }
+
+    [Fact]
+    public void A_fresh_quote_is_not_used()
+    {
+        var quote = NewQuote();
+
+        quote.IsUsed.Should().BeFalse();
+        quote.UsedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public void MarkUsed_sets_UsedAt_and_IsUsed()
+    {
+        var quote = NewQuote();
+        var usedAt = IssuedAt.AddSeconds(5);
+
+        quote.MarkUsed(usedAt);
+
+        quote.IsUsed.Should().BeTrue();
+        quote.UsedAt.Should().Be(usedAt);
+    }
+
+    [Fact]
+    public void MarkUsed_throws_when_the_quote_is_already_used()
+    {
+        var quote = NewQuote();
+        quote.MarkUsed(IssuedAt.AddSeconds(5));
+
+        var act = () => quote.MarkUsed(IssuedAt.AddSeconds(10));
+
+        act.Should().Throw<QuoteAlreadyUsedException>();
+    }
+
+    [Fact]
+    public void Convert_throws_when_the_quote_has_already_been_used_even_if_still_within_its_validity_window()
+    {
+        var quote = NewQuote(validFor: TimeSpan.FromMinutes(5));
+        quote.MarkUsed(IssuedAt.AddSeconds(5));
+
+        // Still well within ExpiresAt - single-use is enforced independently of expiry,
+        // so a fresh Idempotency-Key cannot redeem the same locked rate a second time.
+        var act = () => quote.Convert(new Money(100m, Usd), IssuedAt.AddSeconds(10));
+
+        act.Should().Throw<QuoteAlreadyUsedException>();
+    }
 }

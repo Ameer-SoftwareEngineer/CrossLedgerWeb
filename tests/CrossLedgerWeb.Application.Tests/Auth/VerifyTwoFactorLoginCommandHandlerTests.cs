@@ -18,6 +18,7 @@ public class VerifyTwoFactorLoginCommandHandlerTests
     private readonly Mock<IIdentityService> _identity = new();
     private readonly Mock<ITwoFactorCredentialRepository> _credentials = new();
     private readonly Mock<IUsedTotpCodeRepository> _usedCodes = new();
+    private readonly Mock<IRecoveryCodeRepository> _recoveryCodes = new();
     private readonly Mock<ITotpProvider> _totp = new();
     private readonly Mock<ILoginTokenIssuer> _tokenIssuer = new();
     private readonly Mock<ITrustedDeviceRepository> _trustedDevices = new();
@@ -36,11 +37,14 @@ public class VerifyTwoFactorLoginCommandHandlerTests
         _auditLog
             .Setup(x => x.ListRecentForUserAsync(It.IsAny<UserId>(), It.IsAny<SecurityEventType>(), It.IsAny<bool>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<SecurityAuditEventOrigin>());
+        _auditLog
+            .Setup(x => x.CountFailuresSinceAsync(It.IsAny<UserId>(), It.IsAny<SecurityEventType>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
     }
 
     private VerifyTwoFactorLoginCommandHandler CreateHandler() => new(
-        _challengeValidator.Object, _identity.Object, _credentials.Object, _usedCodes.Object, _totp.Object, _tokenIssuer.Object,
-        _trustedDevices.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
+        _challengeValidator.Object, _identity.Object, _credentials.Object, _usedCodes.Object, _recoveryCodes.Object, _totp.Object,
+        _tokenIssuer.Object, _trustedDevices.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
 
     [Fact]
     public async Task Handle_issues_tokens_when_the_totp_code_verifies()
@@ -280,5 +284,105 @@ public class VerifyTwoFactorLoginCommandHandlerTests
         _auditLog.Verify(x => x.RecordAsync(
             It.Is<SecurityAuditEvent>(e => e.UserId == User && e.EventType == SecurityEventType.TwoFactorChallenge && e.Succeeded),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_issues_tokens_and_consumes_the_code_when_a_recovery_code_matches()
+    {
+        var recoveryCode = new RecoveryCode(RecoveryCodeId.New(), User, RecoveryCodeGenerator.Hash("ABCDE-12345"), Now.AddDays(-1));
+        _recoveryCodes.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([recoveryCode]);
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.RecoveryCode, "ABCDE-12345"), CancellationToken.None);
+
+        result.AccessToken.Should().Be("jwt");
+        recoveryCode.IsUsed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_recovery_code_is_unknown()
+    {
+        _recoveryCodes.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.RecoveryCode, "WRONG-CODE1"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidTwoFactorCodeException>();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_same_recovery_code_is_presented_a_second_time()
+    {
+        var recoveryCode = new RecoveryCode(RecoveryCodeId.New(), User, RecoveryCodeGenerator.Hash("ABCDE-12345"), Now.AddDays(-1));
+        recoveryCode.Consume(Now.AddMinutes(-5));
+        _recoveryCodes.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([recoveryCode]);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.RecoveryCode, "ABCDE-12345"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidTwoFactorCodeException>();
+    }
+
+    [Fact]
+    public async Task Handle_does_not_offer_remember_device_for_a_recovery_code_login()
+    {
+        var recoveryCode = new RecoveryCode(RecoveryCodeId.New(), User, RecoveryCodeGenerator.Hash("ABCDE-12345"), Now.AddDays(-1));
+        _recoveryCodes.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([recoveryCode]);
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(
+            new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.RecoveryCode, "ABCDE-12345", RememberDevice: true), CancellationToken.None);
+
+        result.TrustedDeviceToken.Should().BeNull();
+        _trustedDevices.Verify(x => x.Add(It.IsAny<TrustedDevice>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_records_the_recovery_code_login_distinctly_in_the_audit_trail()
+    {
+        var recoveryCode = new RecoveryCode(RecoveryCodeId.New(), User, RecoveryCodeGenerator.Hash("ABCDE-12345"), Now.AddDays(-1));
+        _recoveryCodes.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([recoveryCode]);
+        var handler = CreateHandler();
+
+        await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.RecoveryCode, "ABCDE-12345"), CancellationToken.None);
+
+        _auditLog.Verify(x => x.RecordAsync(
+            It.Is<SecurityAuditEvent>(e => e.UserId == User && e.Succeeded && e.FailureReason == "RecoveryCodeUsed"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_throws_locked_out_even_with_a_correct_code_once_the_failure_threshold_is_hit()
+    {
+        _auditLog
+            .Setup(x => x.CountFailuresSinceAsync(User, SecurityEventType.TwoFactorChallenge, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(5);
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<TwoFactorLockedOutException>();
+        _totp.Verify(x => x.VerifyCode(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_succeeds_when_failures_are_below_the_lockout_threshold()
+    {
+        _auditLog
+            .Setup(x => x.CountFailuresSinceAsync(User, SecurityEventType.TwoFactorChallenge, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(4);
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        result.AccessToken.Should().Be("jwt");
     }
 }

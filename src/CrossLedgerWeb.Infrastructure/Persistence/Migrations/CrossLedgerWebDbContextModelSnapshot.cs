@@ -634,6 +634,9 @@ namespace CrossLedgerWeb.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(3)")
                         .HasColumnName("ToCurrencyCode");
 
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ExpiresAt");

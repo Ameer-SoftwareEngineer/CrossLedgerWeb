@@ -19,7 +19,7 @@ public sealed class DevLogEmailSender : IEmailSender
 
     public Task SendAsync(string toEmail, string subject, string body, CancellationToken cancellationToken)
     {
-        _logger.LogWarning("[DEV EMAIL - no real provider configured] To {ToEmail}, Subject: {Subject}\n{Body}", toEmail, subject, body);
+        _logger.LogWarning("[DEV EMAIL - no real provider configured] To {ToEmail}, Subject: {Subject}\n{Body}", toEmail, subject, SensitiveValueMasker.Mask(body));
         return Task.CompletedTask;
     }
 }

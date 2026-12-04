@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using CrossLedgerWeb.Application.Abstractions;
+using CrossLedgerWeb.Infrastructure.Security;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
@@ -35,7 +36,7 @@ public sealed class IpApiGeoIpLookupService : IGeoIpLookupService
 
     public async Task<string?> LookupCountryAsync(string ipAddress, CancellationToken cancellationToken)
     {
-        if (!IPAddress.TryParse(ipAddress, out var parsed) || IsPrivateOrLoopback(parsed))
+        if (!IPAddress.TryParse(ipAddress, out var parsed) || PrivateNetworkGuard.IsPrivateOrLoopback(parsed))
             return null;
 
         var cacheKey = $"geoip:{ipAddress}";
@@ -55,23 +56,6 @@ public sealed class IpApiGeoIpLookupService : IGeoIpLookupService
             _logger.LogWarning(ex, "GeoIP lookup failed for {IpAddress} - skipping this signal for this detection cycle.", ipAddress);
             return null;
         }
-    }
-
-    private static bool IsPrivateOrLoopback(IPAddress address)
-    {
-        if (IPAddress.IsLoopback(address))
-            return true;
-
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-
-        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
-            return false;
-
-        var bytes = address.GetAddressBytes();
-        return bytes[0] == 10
-            || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
-            || (bytes[0] == 192 && bytes[1] == 168);
     }
 
     private sealed record IpApiResponse(

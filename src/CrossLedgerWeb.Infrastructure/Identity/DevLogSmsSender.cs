@@ -19,7 +19,7 @@ public sealed class DevLogSmsSender : ISmsSender
 
     public Task SendAsync(string phoneNumber, string message, CancellationToken cancellationToken)
     {
-        _logger.LogWarning("[DEV SMS - no real gateway configured] To {PhoneNumber}: {Message}", phoneNumber, message);
+        _logger.LogWarning("[DEV SMS - no real gateway configured] To {PhoneNumber}: {Message}", phoneNumber, SensitiveValueMasker.Mask(message));
         return Task.CompletedTask;
     }
 }

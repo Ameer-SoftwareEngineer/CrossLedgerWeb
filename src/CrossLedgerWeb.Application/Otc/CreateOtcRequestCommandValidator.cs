@@ -1,4 +1,6 @@
+using CrossLedgerWeb.Application.Limits;
 using FluentValidation;
+using Microsoft.Extensions.Options;
 
 namespace CrossLedgerWeb.Application.Otc;
 
@@ -8,7 +10,7 @@ public sealed class CreateOtcRequestCommandValidator : AbstractValidator<CreateO
     /// below this, the retail quote flow already serves the customer fine.</summary>
     public const decimal MinimumAmount = 10_000m;
 
-    public CreateOtcRequestCommandValidator()
+    public CreateOtcRequestCommandValidator(IOptions<TransactionLimitsOptions> limits)
     {
         RuleFor(x => x.SourceWalletId.Value).NotEmpty();
         RuleFor(x => x.FromCurrency).NotEmpty().MaximumLength(3);
@@ -17,5 +19,7 @@ public sealed class CreateOtcRequestCommandValidator : AbstractValidator<CreateO
         RuleFor(x => x.Amount)
             .GreaterThanOrEqualTo(MinimumAmount)
             .WithMessage($"OTC desk requests start at {MinimumAmount:N0} - smaller amounts should use Send Money instead.");
+        RuleFor(x => x.Amount)
+            .LessThanOrEqualTo(limits.Value.MaxOtcTransactionAmount);
     }
 }

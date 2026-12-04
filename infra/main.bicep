@@ -45,6 +45,9 @@ param sqlAdminPassword string
 @description('Source IPs/CIDR ranges allowed to reach the API app directly. Empty (the default) leaves the app unrestricted at the network level - fill this in with the real office/VPN/CI ranges before any real deploy. Authored, never enforced by this repo: see this file\'s own header comment.')
 param adminIpAllowList array = []
 
+@description('Email address for the Application Insights alert action group. Empty (the default) deploys the action group with no receiver - fill this in before any real deploy, or alerts fire into nothing.')
+param alertEmailAddress string = ''
+
 var namePrefix = 'crossledger-${environmentName}'
 var sqlServerName = '${namePrefix}-sql'
 var sqlDatabaseName = 'CrossLedgerDatabase'
@@ -54,6 +57,10 @@ var staticWebAppName = '${namePrefix}-web'
 var keyVaultName = take('${namePrefix}-kv', 24)
 var logAnalyticsName = '${namePrefix}-logs'
 var appInsightsName = '${namePrefix}-insights'
+var wafPolicyName = replace('${namePrefix}waf', '-', '')
+var frontDoorProfileName = '${namePrefix}-fd'
+var frontDoorEndpointName = '${namePrefix}-fd-endpoint'
+var actionGroupName = '${namePrefix}-alerts'
 
 // Translates adminIpAllowList into the shape Microsoft.Web/sites expects. An empty list
 // (the default) produces an empty array, which Azure treats as "no restriction" - adding
@@ -92,6 +99,29 @@ resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = {
     administratorLoginPassword: sqlAdminPassword
     version: '12.0'
     minimalTlsVersion: '1.2'
+    // A leaked connection string alone is useless once the server has no public
+    // endpoint to connect to. This is the target state, not something that works the
+    // moment it's deployed: reaching the server at all - including from the API App
+    // Service above - then requires VNet integration on the App Service plus a private
+    // endpoint on this server, neither of which this template provisions (that's real
+    // networking cost/complexity the maintainer should set up deliberately, not
+    // something to default into). Until that's built, flip this back to 'Enabled' and
+    // rely on sqlAllowAzureServices below.
+    publicNetworkAccess: 'Disabled'
+  }
+}
+
+// CanNotDelete - the two resources an attacker (or a fat-fingered `az resource delete`)
+// could do the most damage with: the database of record and the vault holding every
+// other secret this system depends on. Scoped to the resource, so it doesn't block
+// routine writes (config/firewall-rule/secret changes), only deletion of the resource
+// itself.
+resource sqlServerLock 'Microsoft.Authorization/locks@2020-05-01' = {
+  scope: sqlServer
+  name: 'crossledger-sql-no-delete'
+  properties: {
+    level: 'CanNotDelete'
+    notes: 'Database of record - require a deliberate unlock before deletion.'
   }
 }
 
@@ -121,6 +151,10 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   }
 }
 
+// Inert while sqlServer.properties.publicNetworkAccess is 'Disabled' above - firewall
+// rules only govern the public endpoint, which no longer exists. Left in place rather
+// than removed so flipping publicNetworkAccess back to 'Enabled' (e.g. before private
+// networking is built) immediately restores the same access this had before.
 resource sqlAllowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = {
   parent: sqlServer
   name: 'AllowAzureServices'
@@ -138,6 +172,22 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     tenantId: subscription().tenantId
     enableRbacAuthorization: true
   }
+}
+
+resource keyVaultLock 'Microsoft.Authorization/locks@2020-05-01' = {
+  scope: keyVault
+  name: 'crossledger-kv-no-delete'
+  properties: {
+    level: 'CanNotDelete'
+    notes: 'Holds the SQL connection string and JWT signing key - require a deliberate unlock before deletion.'
+  }
+}
+
+// Subscription-wide Defender for Cloud plans - see modules/defender-for-cloud.bicep for
+// why this is a separate, subscription-scoped module rather than a resource here.
+module defenderForCloud 'modules/defender-for-cloud.bicep' = {
+  name: 'defenderForCloud'
+  scope: subscription()
 }
 
 resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
@@ -203,6 +253,178 @@ resource apiAppKeyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-0
   }
 }
 
+// Azure WAF, fronting the API app rather than existing as a dangling, unattached policy
+// (the same "don't add a resource nothing else uses" discipline this file's header
+// comment already applies to Redis/Functions/Service Bus) - every piece below exists
+// only to give wafPolicy an actual request path to inspect: a minimal Front Door
+// Standard profile whose one route proxies to the API app's own hostname.
+resource wafPolicy 'Microsoft.Network/frontdoorwebapplicationfirewallpolicies@2022-05-01' = {
+  name: wafPolicyName
+  location: 'Global'
+  sku: {
+    name: 'Standard_AzureFrontDoor'
+  }
+  properties: {
+    policySettings: {
+      enabledState: 'Enabled'
+      mode: 'Prevention'
+    }
+    managedRules: {
+      managedRuleSets: [
+        {
+          ruleSetType: 'Microsoft_DefaultRuleSet'
+          ruleSetVersion: '2.1'
+          ruleSetAction: 'Block'
+        }
+        {
+          ruleSetType: 'Microsoft_BotManagerRuleSet'
+          ruleSetVersion: '1.0'
+          ruleSetAction: 'Block'
+        }
+      ]
+    }
+  }
+}
+
+resource frontDoorProfile 'Microsoft.Cdn/profiles@2024-02-01' = {
+  name: frontDoorProfileName
+  location: 'Global'
+  sku: {
+    name: 'Standard_AzureFrontDoor'
+  }
+}
+
+resource frontDoorEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2024-02-01' = {
+  parent: frontDoorProfile
+  name: frontDoorEndpointName
+  location: 'Global'
+  properties: {
+    enabledState: 'Enabled'
+  }
+}
+
+resource frontDoorOriginGroup 'Microsoft.Cdn/profiles/originGroups@2024-02-01' = {
+  parent: frontDoorProfile
+  name: 'api-origin-group'
+  properties: {
+    loadBalancingSettings: {
+      sampleSize: 4
+      successfulSamplesRequired: 3
+    }
+    healthProbeSettings: {
+      probePath: '/'
+      probeRequestType: 'HEAD'
+      probeProtocol: 'Https'
+      probeIntervalInSeconds: 60
+    }
+  }
+}
+
+resource frontDoorOrigin 'Microsoft.Cdn/profiles/originGroups/origins@2024-02-01' = {
+  parent: frontDoorOriginGroup
+  name: 'api-origin'
+  properties: {
+    hostName: apiApp.properties.defaultHostName
+    originHostHeader: apiApp.properties.defaultHostName
+    httpPort: 80
+    httpsPort: 443
+    priority: 1
+    weight: 1000
+  }
+}
+
+resource frontDoorRoute 'Microsoft.Cdn/profiles/afdEndpoints/routes@2024-02-01' = {
+  parent: frontDoorEndpoint
+  name: 'api-route'
+  dependsOn: [
+    frontDoorOrigin
+  ]
+  properties: {
+    originGroup: {
+      id: frontDoorOriginGroup.id
+    }
+    supportedProtocols: [ 'Https' ]
+    patternsToMatch: [ '/*' ]
+    forwardingProtocol: 'HttpsOnly'
+    httpsRedirect: 'Enabled'
+    linkToDefaultDomain: 'Enabled'
+  }
+}
+
+resource frontDoorSecurityPolicy 'Microsoft.Cdn/profiles/securityPolicies@2024-02-01' = {
+  parent: frontDoorProfile
+  name: 'api-waf-association'
+  properties: {
+    parameters: {
+      type: 'WebApplicationFirewall'
+      wafPolicy: {
+        id: wafPolicy.id
+      }
+      associations: [
+        {
+          domains: [
+            { id: frontDoorEndpoint.id }
+          ]
+          patternsToMatch: [ '/*' ]
+        }
+      ]
+    }
+  }
+}
+
+// Alerting from day one (specification section 10 hardening pass). Scoped to what's
+// already measurable from resources this template deploys - App Service's own HTTP
+// metrics - rather than fabricating alerts against telemetry the app doesn't yet emit.
+// Login-failure-spike and high-severity-fraud-flag alerts (the more interesting ones)
+// need the app to emit queryable custom events/traces to Application Insights first -
+// this file's own header comment already flags the richer
+// Microsoft.ApplicationInsights.AspNetCore SDK integration as a genuine follow-up, not
+// something to pretend is already wired here.
+resource alertActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: actionGroupName
+  location: 'Global'
+  properties: {
+    groupShortName: 'cl-alerts'
+    enabled: true
+    emailReceivers: empty(alertEmailAddress) ? [] : [
+      {
+        name: 'primary'
+        emailAddress: alertEmailAddress
+        useCommonAlertSchema: true
+      }
+    ]
+  }
+}
+
+resource http5xxAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: '${namePrefix}-http-5xx-burst'
+  location: 'Global'
+  properties: {
+    severity: 1
+    enabled: true
+    scopes: [ apiApp.id ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'Http5xxBurst'
+          metricName: 'Http5xx'
+          metricNamespace: 'Microsoft.Web/sites'
+          operator: 'GreaterThan'
+          threshold: 20
+          timeAggregation: 'Count'
+          criterionType: 'StaticThresholdCriterion'
+        }
+      ]
+    }
+    actions: [
+      { actionGroupId: alertActionGroup.id }
+    ]
+  }
+}
+
 resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
   name: staticWebAppName
   location: location
@@ -219,6 +441,7 @@ resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
 }
 
 output apiHostname string = apiApp.properties.defaultHostName
+output apiFrontDoorHostname string = frontDoorEndpoint.properties.hostName
 output staticWebAppHostname string = staticWebApp.properties.defaultHostname
 output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName
 output keyVaultUri string = keyVault.properties.vaultUri

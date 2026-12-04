@@ -62,6 +62,31 @@ public sealed class WebhookNotifier : IWebhookNotifier
         var succeeded = false;
         int? statusCode = null;
 
+        // SSRF guard (specification 2.6's own threat model never anticipated a hostile
+        // SubscriberUrl, but there is no reason to trust it either): a destination that
+        // resolves to a private/loopback/link-local address - including a cloud metadata
+        // IP - or isn't https is rejected before a single byte is sent, and recorded as a
+        // failed delivery, not thrown into the caller.
+        if (!await WebhookDestinationValidator.IsAllowedAsync(_options.SubscriberUrl, cancellationToken))
+        {
+            _logger.LogWarning(
+                "Webhook delivery of {EventType} was not attempted - the configured subscriber URL failed destination validation (non-https, or resolves to a private/loopback/link-local address).",
+                eventType);
+
+            _db.WebhookDeliveries.Add(new WebhookDelivery
+            {
+                Id = Guid.NewGuid(),
+                EventType = eventType,
+                Payload = json,
+                SubscriberUrl = _options.SubscriberUrl,
+                Succeeded = false,
+                ResponseStatusCode = null,
+                AttemptCount = 0,
+                AttemptedAt = DateTimeOffset.UtcNow,
+            });
+            return;
+        }
+
         try
         {
             using var response = await _pipeline.ExecuteAsync(async token =>

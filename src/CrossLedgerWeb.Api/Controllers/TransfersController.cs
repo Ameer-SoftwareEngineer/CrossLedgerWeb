@@ -7,11 +7,13 @@ using CrossLedgerWeb.Shared.Transfers;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CrossLedgerWeb.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/transfers")]
+[EnableRateLimiting(RateLimiterPolicies.MoneyMovement)]
 public sealed class TransfersController : ControllerBase
 {
     private readonly IMediator _mediator;

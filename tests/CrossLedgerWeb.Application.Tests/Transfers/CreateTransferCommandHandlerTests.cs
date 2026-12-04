@@ -59,12 +59,15 @@ public class CreateTransferCommandHandlerTests
     [Fact]
     public async Task Handle_posts_the_transfer_and_returns_the_converted_amounts()
     {
+        // Computed before Handle runs - the handler's own post now marks _quote used
+        // (single-use enforcement), so calling Convert on it afterward would throw.
+        var expectedTargetAmount = _quote.Convert(new Money(100m, Usd), Now);
         var handler = CreateHandler();
 
         var result = await handler.Handle(ValidCommand(), CancellationToken.None);
 
         result.SourceAmount.Should().Be(new Money(100m, Usd));
-        result.TargetAmount.Should().Be(_quote.Convert(new Money(100m, Usd), Now));
+        result.TargetAmount.Should().Be(expectedTargetAmount);
         result.PostedAt.Should().Be(Now);
         _targetWallet.Balance.Should().Be(result.TargetAmount);
     }

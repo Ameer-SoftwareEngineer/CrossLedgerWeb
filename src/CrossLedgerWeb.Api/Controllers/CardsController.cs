@@ -7,6 +7,7 @@ using CrossLedgerWeb.Shared.Cards;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CrossLedgerWeb.Api.Controllers;
 
@@ -19,6 +20,7 @@ namespace CrossLedgerWeb.Api.Controllers;
 [ApiController]
 [Route("api/v1/cards")]
 [Authorize(Roles = Roles.Customer)]
+[EnableRateLimiting(RateLimiterPolicies.MoneyMovement)]
 public sealed class CardsController : ControllerBase
 {
     private readonly IMediator _mediator;

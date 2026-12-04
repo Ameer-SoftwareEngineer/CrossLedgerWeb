@@ -1,10 +1,12 @@
+using CrossLedgerWeb.Application.Limits;
 using FluentValidation;
+using Microsoft.Extensions.Options;
 
 namespace CrossLedgerWeb.Application.Transfers;
 
 public sealed class CreateTransferCommandValidator : AbstractValidator<CreateTransferCommand>
 {
-    public CreateTransferCommandValidator()
+    public CreateTransferCommandValidator(IOptions<TransactionLimitsOptions> limits)
     {
         RuleFor(x => x.QuoteId.Value).NotEmpty();
         RuleFor(x => x.SourceWalletId.Value).NotEmpty();
@@ -14,7 +16,9 @@ public sealed class CreateTransferCommandValidator : AbstractValidator<CreateTra
             .NotEqual(x => x.SourceWalletId)
             .WithMessage("Source and target wallet must be different.");
 
-        RuleFor(x => x.SourceAmount).GreaterThan(0m);
+        RuleFor(x => x.SourceAmount)
+            .GreaterThan(0m)
+            .LessThanOrEqualTo(limits.Value.MaxTransactionAmount);
 
         RuleFor(x => x.IdempotencyKey)
             .NotEmpty()
