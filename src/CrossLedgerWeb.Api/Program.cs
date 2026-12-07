@@ -22,6 +22,13 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    // Swashbuckle's default schema id is just the bare class name - CrossLedgerWeb.Shared
+    // has grown two differently-namespaced DTOs both named WalletBalanceResponse
+    // (Wallets' own customer-facing one, and Admin's wallet-lookup one), which collided
+    // and made swagger.json 500 outright. Namespace-qualifying every schema id up front
+    // avoids re-discovering this the next time two Shared DTOs happen to share a name.
+    options.CustomSchemaIds(type => type.FullName!.Replace("CrossLedgerWeb.Shared.", string.Empty));
+
     // Lets Swagger UI attach a "Bearer {token}" header to try-it-out calls against
     // endpoints behind [Authorize] once step-up/RBAC land on top of this.
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
