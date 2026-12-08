@@ -17,6 +17,7 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
 
     private readonly IIdentityService _identity;
     private readonly ITwoFactorCredentialRepository _twoFactorCredentials;
+    private readonly IWebAuthnCredentialRepository _webAuthnCredentials;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
     private readonly ISecurityAuditLogRepository _auditLog;
     private readonly IRequestContextAccessor _requestContext;
@@ -26,6 +27,7 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
     public LoginCommandHandler(
         IIdentityService identity,
         ITwoFactorCredentialRepository twoFactorCredentials,
+        IWebAuthnCredentialRepository webAuthnCredentials,
         IJwtTokenGenerator jwtTokenGenerator,
         ISecurityAuditLogRepository auditLog,
         IRequestContextAccessor requestContext,
@@ -34,6 +36,7 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
     {
         _identity = identity;
         _twoFactorCredentials = twoFactorCredentials;
+        _webAuthnCredentials = webAuthnCredentials;
         _jwtTokenGenerator = jwtTokenGenerator;
         _auditLog = auditLog;
         _requestContext = requestContext;
@@ -80,19 +83,34 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, LoginCha
         if (profile.RegistrationStatus == RegistrationStatus.Rejected)
             throw new AccountRegistrationRejectedException();
 
+        var challengeToken = _jwtTokenGenerator.GenerateTwoFactorChallengeToken(userId);
+
+        // Admin accounts are WebAuthn-only (specification: phishing-resistant 2FA) - Totp,
+        // Sms, RecoveryCode and TrustedDevice are never offered or accepted for them, even
+        // if an admin enrolled one of those methods before this policy existed.
+        if (profile.Roles.Contains(Roles.Admin))
+        {
+            var adminCredentials = await _webAuthnCredentials.GetByUserIdAsync(userId, cancellationToken);
+            var requiresWebAuthnSetup = adminCredentials.Count == 0;
+
+            return new LoginChallengeResult(
+                challengeToken.Value, challengeToken.ExpiresAt, requiresWebAuthnSetup, [TwoFactorMethods.WebAuthn], MaskedPhoneNumber: null);
+        }
+
         var totpCredential = await _twoFactorCredentials.GetByUserIdAsync(userId, cancellationToken);
         var phoneStatus = await _identity.GetTwoFactorPhoneStatusAsync(userId, cancellationToken);
+        var webAuthnCredentials = await _webAuthnCredentials.GetByUserIdAsync(userId, cancellationToken);
 
         var enrolledMethods = new List<string>();
         if (totpCredential is { IsEnabled: true })
             enrolledMethods.Add(TwoFactorMethods.Totp);
         if (phoneStatus.IsVerified)
             enrolledMethods.Add(TwoFactorMethods.Sms);
+        if (webAuthnCredentials.Count > 0)
+            enrolledMethods.Add(TwoFactorMethods.WebAuthn);
 
         var requiresSetup = enrolledMethods.Count == 0;
         var availableMethods = requiresSetup ? TwoFactorMethods.All : enrolledMethods;
-
-        var challengeToken = _jwtTokenGenerator.GenerateTwoFactorChallengeToken(userId);
 
         return new LoginChallengeResult(
             challengeToken.Value, challengeToken.ExpiresAt, requiresSetup, availableMethods, phoneStatus.MaskedPhoneNumber);

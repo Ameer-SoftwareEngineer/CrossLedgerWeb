@@ -19,4 +19,9 @@ public interface IJwtTokenGenerator
     /// if it leaked. Validated by ITwoFactorChallengeTokenValidator, never by the normal
     /// [Authorize] pipeline.</summary>
     AccessToken GenerateTwoFactorChallengeToken(UserId userId);
+
+    /// <summary>Carries a WebAuthn ceremony's options between its /begin and /complete
+    /// calls - short-lived (5 minutes) and, like the two-factor challenge token, useless
+    /// as a bearer token even if it leaked. Validated by IWebAuthnCeremonyTokenValidator.</summary>
+    AccessToken GenerateWebAuthnCeremonyToken(UserId userId, string optionsJson);
 }

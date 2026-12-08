@@ -15,6 +15,7 @@ public class LoginCommandHandlerTests
 
     private readonly Mock<IIdentityService> _identity = new();
     private readonly Mock<ITwoFactorCredentialRepository> _twoFactorCredentials = new();
+    private readonly Mock<IWebAuthnCredentialRepository> _webAuthnCredentials = new();
     private readonly Mock<IJwtTokenGenerator> _jwt = new();
     private readonly Mock<ISecurityAuditLogRepository> _auditLog = new();
     private readonly Mock<IRequestContextAccessor> _requestContext = new();
@@ -25,18 +26,20 @@ public class LoginCommandHandlerTests
     {
         _clock.Setup(x => x.UtcNow).Returns(Now);
         _botVerification.Setup(x => x.VerifyAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(It.IsAny<UserId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<WebAuthnCredential>)[]);
     }
 
     private LoginCommandHandler CreateHandler() =>
-        new(_identity.Object, _twoFactorCredentials.Object, _jwt.Object, _auditLog.Object, _requestContext.Object, _clock.Object,
-            _botVerification.Object);
+        new(_identity.Object, _twoFactorCredentials.Object, _webAuthnCredentials.Object, _jwt.Object, _auditLog.Object,
+            _requestContext.Object, _clock.Object, _botVerification.Object);
 
-    private void SetUpValidCredentials(UserId userId, RegistrationStatus status = RegistrationStatus.Approved)
+    private void SetUpValidCredentials(UserId userId, RegistrationStatus status = RegistrationStatus.Approved, IReadOnlyList<string>? roles = null)
     {
         _identity.Setup(x => x.ValidateCredentialsAsync("user@example.com", "correct-password", It.IsAny<CancellationToken>()))
             .ReturnsAsync(CredentialValidationOutcome.Success(userId));
         _identity.Setup(x => x.GetProfileAsync(userId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new UserProfile(userId, "user@example.com", ["Customer"], status));
+            .ReturnsAsync(new UserProfile(userId, "user@example.com", roles ?? ["Customer"], status));
     }
 
     [Fact]
@@ -91,6 +94,62 @@ public class LoginCommandHandlerTests
         result.RequiresSetup.Should().BeFalse();
         result.AvailableMethods.Should().BeEquivalentTo([TwoFactorMethods.Sms]);
         result.MaskedPhoneNumber.Should().Be("••••4567");
+    }
+
+    [Fact]
+    public async Task Handle_requires_webauthn_setup_for_an_admin_with_no_webauthn_credential_even_if_totp_is_enrolled()
+    {
+        var userId = UserId.New();
+        SetUpValidCredentials(userId, roles: ["Admin"]);
+        // A pre-existing TOTP credential must never be surfaced for an Admin account -
+        // WebAuthn is the only method it's ever offered, even if this predates the policy.
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), userId, "SECRET", Now);
+        _twoFactorCredentials.Setup(x => x.GetByUserIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _jwt.Setup(x => x.GenerateTwoFactorChallengeToken(userId)).Returns(new AccessToken("challenge-value", Now.AddMinutes(10)));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new LoginCommand("user@example.com", "correct-password"), CancellationToken.None);
+
+        result.RequiresSetup.Should().BeTrue();
+        result.AvailableMethods.Should().BeEquivalentTo([TwoFactorMethods.WebAuthn]);
+    }
+
+    [Fact]
+    public async Task Handle_offers_only_webauthn_for_an_admin_who_has_a_webauthn_credential()
+    {
+        var userId = UserId.New();
+        SetUpValidCredentials(userId, roles: ["Customer", "Admin"]);
+        var credential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), userId, [1, 2, 3], [4, 5, 6], 0, null, "public-key", "My key", Now);
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync([credential]);
+        _jwt.Setup(x => x.GenerateTwoFactorChallengeToken(userId)).Returns(new AccessToken("challenge-value", Now.AddMinutes(10)));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new LoginCommand("user@example.com", "correct-password"), CancellationToken.None);
+
+        result.RequiresSetup.Should().BeFalse();
+        result.AvailableMethods.Should().BeEquivalentTo([TwoFactorMethods.WebAuthn]);
+    }
+
+    [Fact]
+    public async Task Handle_offers_webauthn_alongside_totp_for_a_non_admin_who_voluntarily_registered_it()
+    {
+        var userId = UserId.New();
+        SetUpValidCredentials(userId);
+        var totpCredential = new TwoFactorCredential(TwoFactorCredentialId.New(), userId, "SECRET", Now);
+        _twoFactorCredentials.Setup(x => x.GetByUserIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync(totpCredential);
+        _identity.Setup(x => x.GetTwoFactorPhoneStatusAsync(userId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TwoFactorPhoneStatus(false, null));
+        var webAuthnCredential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), userId, [1, 2, 3], [4, 5, 6], 0, null, "public-key", "My key", Now);
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(userId, It.IsAny<CancellationToken>())).ReturnsAsync([webAuthnCredential]);
+        _jwt.Setup(x => x.GenerateTwoFactorChallengeToken(userId)).Returns(new AccessToken("challenge-value", Now.AddMinutes(10)));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(new LoginCommand("user@example.com", "correct-password"), CancellationToken.None);
+
+        result.RequiresSetup.Should().BeFalse();
+        result.AvailableMethods.Should().BeEquivalentTo([TwoFactorMethods.Totp, TwoFactorMethods.WebAuthn]);
     }
 
     [Fact]

@@ -22,6 +22,8 @@ public sealed class AdminAnomalyDetector : IFraudDetector
         SecurityEventType.ManualReviewResolved,
         SecurityEventType.CardMarkedShipped,
         SecurityEventType.CardMarkedDelivered,
+        SecurityEventType.WebAuthnCredentialRegistered,
+        SecurityEventType.WebAuthnCredentialRemoved,
     ];
 
     private readonly ISecurityAuditLogRepository _auditLog;

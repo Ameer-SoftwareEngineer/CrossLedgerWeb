@@ -18,5 +18,14 @@ public static class TwoFactorMethods
     /// challenge, never as something the user picks from a list.</summary>
     public const string TrustedDevice = "TrustedDevice";
 
+    /// <summary>Origin-bound public-key cryptography (a passkey or hardware security
+    /// key) - the only phishing-resistant method here, since Totp/Sms codes can both be
+    /// typed into a convincing fake login page. Required for Admin-role accounts
+    /// (LoginCommandHandler/VerifyTwoFactorLoginCommandHandler enforce this), optional
+    /// for everyone else. Deliberately not added to All - a non-admin's first-time
+    /// setup chooser stays Totp/Sms/RecoveryCode-only; an admin's forced setup sets
+    /// AvailableMethods to [WebAuthn] directly instead of relying on All.</summary>
+    public const string WebAuthn = "WebAuthn";
+
     public static readonly IReadOnlyList<string> All = [Totp, Sms, RecoveryCode];
 }

@@ -22,6 +22,9 @@ public class VerifyTwoFactorLoginCommandHandlerTests
     private readonly Mock<ITotpProvider> _totp = new();
     private readonly Mock<ILoginTokenIssuer> _tokenIssuer = new();
     private readonly Mock<ITrustedDeviceRepository> _trustedDevices = new();
+    private readonly Mock<IWebAuthnCredentialRepository> _webAuthnCredentials = new();
+    private readonly Mock<IWebAuthnService> _webAuthnService = new();
+    private readonly Mock<IWebAuthnCeremonyTokenValidator> _webAuthnCeremonyValidator = new();
     private readonly Mock<ISecurityAuditLogRepository> _auditLog = new();
     private readonly Mock<IRequestContextAccessor> _requestContext = new();
     private readonly Mock<IClock> _clock = new();
@@ -44,7 +47,8 @@ public class VerifyTwoFactorLoginCommandHandlerTests
 
     private VerifyTwoFactorLoginCommandHandler CreateHandler() => new(
         _challengeValidator.Object, _identity.Object, _credentials.Object, _usedCodes.Object, _recoveryCodes.Object, _totp.Object,
-        _tokenIssuer.Object, _trustedDevices.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
+        _tokenIssuer.Object, _trustedDevices.Object, _webAuthnCredentials.Object, _webAuthnService.Object,
+        _webAuthnCeremonyValidator.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
 
     [Fact]
     public async Task Handle_issues_tokens_when_the_totp_code_verifies()
@@ -384,5 +388,85 @@ public class VerifyTwoFactorLoginCommandHandlerTests
         var result = await handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
 
         result.AccessToken.Should().Be("jwt");
+    }
+
+    [Fact]
+    public async Task Handle_rejects_a_non_webauthn_method_for_an_admin_role_account_even_with_a_correct_totp_code()
+    {
+        _identity.Setup(x => x.GetProfileAsync(User, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserProfile(User, "user@example.com", ["Customer", "Admin"], RegistrationStatus.Approved));
+        var credential = new TwoFactorCredential(TwoFactorCredentialId.New(), User, "SECRET", Now);
+        _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        _usedCodes.Setup(x => x.IsActiveAsync(User, "123456", Now, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _totp.Setup(x => x.VerifyCode("SECRET", "123456")).Returns(true);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(new VerifyTwoFactorLoginCommand("valid-challenge", TwoFactorMethods.Totp, "123456"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<TwoFactorMethodNotAllowedException>();
+        _totp.Verify(x => x.VerifyCode(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_issues_tokens_and_updates_the_signature_counter_when_a_webauthn_assertion_verifies()
+    {
+        var credential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), User, [1, 2, 3], [4, 5, 6], 7, null, "public-key", "My key", Now.AddDays(-1));
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([credential]);
+        _webAuthnCeremonyValidator.Setup(x => x.Validate("ceremony-token"))
+            .Returns(WebAuthnCeremonyValidationResult.Valid(User, "options-json"));
+        _webAuthnService
+            .Setup(x => x.CompleteAssertionAsync(User, "assertion-json", "options-json", It.IsAny<IReadOnlyList<WebAuthnCredentialDescriptor>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebAuthnAssertionOutcome(true, credential.CredentialId, 8, null));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(
+            new VerifyTwoFactorLoginCommand(
+                "valid-challenge", TwoFactorMethods.WebAuthn, Code: "", WebAuthnCeremonyToken: "ceremony-token", WebAuthnAssertionResponseJson: "assertion-json"),
+            CancellationToken.None);
+
+        result.AccessToken.Should().Be("jwt");
+        credential.SignatureCounter.Should().Be(8u);
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_webauthn_ceremony_token_is_invalid()
+    {
+        _webAuthnCeremonyValidator.Setup(x => x.Validate("bad-ceremony")).Returns(WebAuthnCeremonyValidationResult.Invalid);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(
+            new VerifyTwoFactorLoginCommand(
+                "valid-challenge", TwoFactorMethods.WebAuthn, Code: "", WebAuthnCeremonyToken: "bad-ceremony", WebAuthnAssertionResponseJson: "assertion-json"),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidWebAuthnCeremonyException>();
+    }
+
+    [Fact]
+    public async Task Handle_never_grants_a_trusted_device_for_an_admin_webauthn_login_even_when_remember_device_is_set()
+    {
+        _identity.Setup(x => x.GetProfileAsync(User, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserProfile(User, "user@example.com", ["Admin"], RegistrationStatus.Approved));
+        _tokenIssuer.Setup(x => x.IssueTokens(User, "user@example.com", It.Is<IReadOnlyList<string>>(r => r.Contains("Admin"))))
+            .Returns(new LoginResult("jwt", Now.AddMinutes(15), "refresh", Now.AddDays(30)));
+        var credential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), User, [1, 2, 3], [4, 5, 6], 7, null, "public-key", "My key", Now.AddDays(-1));
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([credential]);
+        _webAuthnCeremonyValidator.Setup(x => x.Validate("ceremony-token"))
+            .Returns(WebAuthnCeremonyValidationResult.Valid(User, "options-json"));
+        _webAuthnService
+            .Setup(x => x.CompleteAssertionAsync(User, "assertion-json", "options-json", It.IsAny<IReadOnlyList<WebAuthnCredentialDescriptor>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebAuthnAssertionOutcome(true, credential.CredentialId, 8, null));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(
+            new VerifyTwoFactorLoginCommand(
+                "valid-challenge", TwoFactorMethods.WebAuthn, Code: "", RememberDevice: true,
+                WebAuthnCeremonyToken: "ceremony-token", WebAuthnAssertionResponseJson: "assertion-json"),
+            CancellationToken.None);
+
+        result.TrustedDeviceToken.Should().BeNull();
+        _trustedDevices.Verify(x => x.Add(It.IsAny<TrustedDevice>()), Times.Never);
     }
 }

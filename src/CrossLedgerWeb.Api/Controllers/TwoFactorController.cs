@@ -76,7 +76,9 @@ public sealed class TwoFactorController : ControllerBase
             return BadRequest(new { code = "INVALID_OPERATION", message = $"Unknown step-up operation '{request.Operation}'." });
         }
 
-        var result = await _mediator.Send(new RequestStepUpTokenCommand(userId, operation, request.Code), cancellationToken);
+        var result = await _mediator.Send(
+            new RequestStepUpTokenCommand(userId, operation, request.Code, request.WebAuthnCeremonyToken, request.WebAuthnAssertionResponseJson),
+            cancellationToken);
 
         return Ok(new StepUpTokenResponse(result.StepUpToken, result.ExpiresAt));
     }
@@ -115,7 +117,10 @@ public sealed class TwoFactorController : ControllerBase
     public async Task<ActionResult<TokenResponse>> VerifyLogin(VerifyTwoFactorLoginRequest request, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(
-            new VerifyTwoFactorLoginCommand(request.ChallengeToken, request.Method, request.Code, request.RememberDevice), cancellationToken);
+            new VerifyTwoFactorLoginCommand(
+                request.ChallengeToken, request.Method, request.Code, request.RememberDevice,
+                request.WebAuthnCeremonyToken, request.WebAuthnAssertionResponseJson),
+            cancellationToken);
 
         return Ok(ToTokenResponse(result));
     }

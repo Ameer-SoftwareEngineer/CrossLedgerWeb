@@ -135,6 +135,14 @@ public static class DependencyInjection
         services.AddScoped<ISmsSender, DevLogSmsSender>();
         services.AddScoped<IEmailSender, DevLogEmailSender>();
 
+        // Admin-only phishing-resistant 2FA (also optional for everyone else) -
+        // ServerDomain/Origins come from config so dev vs. production can point at
+        // different frontend origins without a code change.
+        services.AddFido2(configuration.GetSection("Fido2"));
+        services.AddScoped<IWebAuthnService, WebAuthnService>();
+        services.AddScoped<IWebAuthnCredentialRepository, WebAuthnCredentialRepository>();
+        services.AddScoped<IWebAuthnCeremonyTokenValidator, WebAuthnCeremonyTokenValidator>();
+
         services.Configure<BotVerificationOptions>(configuration.GetSection(BotVerificationOptions.SectionName));
         services.AddScoped<DevNoOpBotVerificationService>();
         services.AddHttpClient<HttpBotVerificationService>();

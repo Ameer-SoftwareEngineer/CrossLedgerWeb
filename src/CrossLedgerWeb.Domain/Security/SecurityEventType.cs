@@ -8,6 +8,8 @@ public enum SecurityEventType
     TwoFactorDisabled,
     TrustedDeviceGranted,
     TrustedDeviceRevoked,
+    WebAuthnCredentialRegistered,
+    WebAuthnCredentialRemoved,
 
     // Admin actions below - unlike every event above (where the acting user and the
     // subject of the event are the same person), UserId here is the ACTING ADMIN, not

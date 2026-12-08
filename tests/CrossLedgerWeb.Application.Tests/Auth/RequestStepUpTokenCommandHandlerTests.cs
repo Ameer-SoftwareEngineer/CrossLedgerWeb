@@ -17,6 +17,9 @@ public class RequestStepUpTokenCommandHandlerTests
     private readonly Mock<ITwoFactorCredentialRepository> _credentials = new();
     private readonly Mock<IUsedTotpCodeRepository> _usedCodes = new();
     private readonly Mock<ITotpProvider> _totp = new();
+    private readonly Mock<IWebAuthnCredentialRepository> _webAuthnCredentials = new();
+    private readonly Mock<IWebAuthnService> _webAuthnService = new();
+    private readonly Mock<IWebAuthnCeremonyTokenValidator> _webAuthnCeremonyValidator = new();
     private readonly Mock<IJwtTokenGenerator> _jwt = new();
     private readonly Mock<ISecurityAuditLogRepository> _auditLog = new();
     private readonly Mock<IRequestContextAccessor> _requestContext = new();
@@ -28,7 +31,8 @@ public class RequestStepUpTokenCommandHandlerTests
     }
 
     private RequestStepUpTokenCommandHandler CreateHandler() =>
-        new(_credentials.Object, _usedCodes.Object, _totp.Object, _jwt.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
+        new(_credentials.Object, _usedCodes.Object, _totp.Object, _webAuthnCredentials.Object, _webAuthnService.Object,
+            _webAuthnCeremonyValidator.Object, _jwt.Object, _auditLog.Object, _requestContext.Object, _clock.Object);
 
     private void SetUpEnabledCredential(string secret = "SECRET123") =>
         _credentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>()))
@@ -120,5 +124,48 @@ public class RequestStepUpTokenCommandHandlerTests
         _auditLog.Verify(x => x.RecordAsync(
             It.Is<SecurityAuditEvent>(e => e.UserId == User && e.EventType == SecurityEventType.StepUpToken && !e.Succeeded),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_issues_a_step_up_token_when_a_webauthn_assertion_verifies()
+    {
+        var credential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), User, [1, 2, 3], [4, 5, 6], 7, null, "public-key", "My key", Now.AddDays(-1));
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([credential]);
+        _webAuthnCeremonyValidator.Setup(x => x.Validate("ceremony-token"))
+            .Returns(WebAuthnCeremonyValidationResult.Valid(User, "options-json"));
+        _webAuthnService
+            .Setup(x => x.CompleteAssertionAsync(User, "assertion-json", "options-json", It.IsAny<IReadOnlyList<WebAuthnCredentialDescriptor>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebAuthnAssertionOutcome(true, credential.CredentialId, 8, null));
+        _jwt.Setup(x => x.GenerateStepUpToken(User, StepUpOperation.HighValueTransfer))
+            .Returns(new AccessToken("step-up-jwt", Now.AddMinutes(5)));
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(
+            new RequestStepUpTokenCommand(User, StepUpOperation.HighValueTransfer, Code: "", WebAuthnCeremonyToken: "ceremony-token", WebAuthnAssertionResponseJson: "assertion-json"),
+            CancellationToken.None);
+
+        result.StepUpToken.Should().Be("step-up-jwt");
+        credential.SignatureCounter.Should().Be(8u);
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_webauthn_assertion_fails_to_verify()
+    {
+        var credential = new WebAuthnCredential(
+            WebAuthnCredentialId.New(), User, [1, 2, 3], [4, 5, 6], 7, null, "public-key", "My key", Now.AddDays(-1));
+        _webAuthnCredentials.Setup(x => x.GetByUserIdAsync(User, It.IsAny<CancellationToken>())).ReturnsAsync([credential]);
+        _webAuthnCeremonyValidator.Setup(x => x.Validate("ceremony-token"))
+            .Returns(WebAuthnCeremonyValidationResult.Valid(User, "options-json"));
+        _webAuthnService
+            .Setup(x => x.CompleteAssertionAsync(User, "assertion-json", "options-json", It.IsAny<IReadOnlyList<WebAuthnCredentialDescriptor>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebAuthnAssertionOutcome.Failed("bad signature"));
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(
+            new RequestStepUpTokenCommand(User, StepUpOperation.HighValueTransfer, Code: "", WebAuthnCeremonyToken: "ceremony-token", WebAuthnAssertionResponseJson: "assertion-json"),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidTotpCodeException>();
     }
 }

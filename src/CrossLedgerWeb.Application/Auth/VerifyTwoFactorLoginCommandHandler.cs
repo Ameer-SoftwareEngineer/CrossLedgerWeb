@@ -33,6 +33,9 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
     private readonly ITotpProvider _totp;
     private readonly ILoginTokenIssuer _tokenIssuer;
     private readonly ITrustedDeviceRepository _trustedDevices;
+    private readonly IWebAuthnCredentialRepository _webAuthnCredentials;
+    private readonly IWebAuthnService _webAuthnService;
+    private readonly IWebAuthnCeremonyTokenValidator _webAuthnCeremonyValidator;
     private readonly ISecurityAuditLogRepository _auditLog;
     private readonly IRequestContextAccessor _requestContext;
     private readonly IClock _clock;
@@ -46,6 +49,9 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         ITotpProvider totp,
         ILoginTokenIssuer tokenIssuer,
         ITrustedDeviceRepository trustedDevices,
+        IWebAuthnCredentialRepository webAuthnCredentials,
+        IWebAuthnService webAuthnService,
+        IWebAuthnCeremonyTokenValidator webAuthnCeremonyValidator,
         ISecurityAuditLogRepository auditLog,
         IRequestContextAccessor requestContext,
         IClock clock)
@@ -58,6 +64,9 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
         _totp = totp;
         _tokenIssuer = tokenIssuer;
         _trustedDevices = trustedDevices;
+        _webAuthnCredentials = webAuthnCredentials;
+        _webAuthnService = webAuthnService;
+        _webAuthnCeremonyValidator = webAuthnCeremonyValidator;
         _auditLog = auditLog;
         _requestContext = requestContext;
         _clock = clock;
@@ -79,6 +88,19 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
             userId, SecurityEventType.TwoFactorChallenge, now - LockoutWindow, cancellationToken);
         if (recentFailures >= LockoutThreshold)
             throw new TwoFactorLockedOutException();
+
+        var profile = await _identity.GetProfileAsync(userId, cancellationToken)
+            ?? throw new InvalidCredentialsException();
+        var isAdminLogin = profile.Roles.Contains(Roles.Admin);
+
+        // Admin accounts are WebAuthn-only (specification: phishing-resistant 2FA) - any
+        // other method is rejected here even if the account still has old Totp/Sms/
+        // RecoveryCode/TrustedDevice credentials from before this policy existed.
+        if (isAdminLogin && request.Method != TwoFactorMethods.WebAuthn)
+        {
+            await RecordAsync(userId, succeeded: false, "MethodNotAllowedForAdmin", cancellationToken);
+            throw new TwoFactorMethodNotAllowedException();
+        }
 
         if (request.Method == TwoFactorMethods.Totp)
         {
@@ -108,6 +130,31 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
                 await RecordAsync(userId, succeeded: false, "InvalidCode", cancellationToken);
                 throw new InvalidTwoFactorCodeException();
             }
+        }
+        else if (request.Method == TwoFactorMethods.WebAuthn)
+        {
+            var ceremony = _webAuthnCeremonyValidator.Validate(request.WebAuthnCeremonyToken ?? string.Empty);
+            if (!ceremony.IsValid || ceremony.UserId != userId)
+                throw new InvalidWebAuthnCeremonyException();
+
+            var candidates = await _webAuthnCredentials.GetByUserIdAsync(userId, cancellationToken);
+            if (candidates.Count == 0)
+                throw new TwoFactorNotEnabledException();
+
+            var descriptors = candidates
+                .Select(c => new WebAuthnCredentialDescriptor(c.CredentialId, c.PublicKey, c.SignatureCounter))
+                .ToList();
+
+            var outcome = await _webAuthnService.CompleteAssertionAsync(
+                userId, request.WebAuthnAssertionResponseJson ?? string.Empty, ceremony.OptionsJson!, descriptors, cancellationToken);
+            if (!outcome.Success)
+            {
+                await RecordAsync(userId, succeeded: false, "InvalidCode", cancellationToken);
+                throw new InvalidTwoFactorCodeException();
+            }
+
+            var matched = candidates.First(c => c.CredentialId.SequenceEqual(outcome.MatchedCredentialId!));
+            matched.UpdateSignatureCounter(outcome.NewSignatureCounter, now);
         }
         else if (request.Method == TwoFactorMethods.RecoveryCode)
         {
@@ -165,15 +212,15 @@ public sealed class VerifyTwoFactorLoginCommandHandler : IRequestHandler<VerifyT
                 cancellationToken);
         }
 
-        var profile = await _identity.GetProfileAsync(userId, cancellationToken)
-            ?? throw new InvalidCredentialsException();
-
         var result = _tokenIssuer.IssueTokens(userId, profile.Email, profile.Roles);
 
         // Only offered after an explicit Totp/Sms verification, never re-granted from an
         // already-trusted device - a 30-day grant is a fixed window from when the user
-        // opted in, not a sliding one that silently renews itself forever.
-        if (request.RememberDevice && request.Method != TwoFactorMethods.TrustedDevice && request.Method != TwoFactorMethods.RecoveryCode)
+        // opted in, not a sliding one that silently renews itself forever. Admin logins
+        // never get a TrustedDevice grant regardless of RememberDevice - WebAuthn is the
+        // only thing an Admin login ever trusts, and a trusted-device bypass would let a
+        // later login skip it entirely.
+        if (request.RememberDevice && !isAdminLogin && request.Method != TwoFactorMethods.TrustedDevice && request.Method != TwoFactorMethods.RecoveryCode)
         {
             var rawToken = RefreshTokenGenerator.GenerateRawToken();
             var deviceLabel = TrustedDeviceLabeler.Describe(_requestContext.UserAgent);

@@ -16,7 +16,14 @@ namespace CrossLedgerWeb.Infrastructure.Identity;
 /// sign in immediately, not sit behind the same KYC review it exists to operate. Also
 /// pre-enrolled in both login 2FA methods with a well-known TOTP secret and a
 /// pre-confirmed phone number - 2FA is mandatory for every account (specification 9), so
-/// without this the seeded admin could never actually complete a login.</summary>
+/// without this the seeded admin could never actually complete a login.
+///
+/// The pre-seeded TOTP credential below is now inert for login purposes: Admin-role
+/// accounts are WebAuthn-only (LoginCommandHandler/VerifyTwoFactorLoginCommandHandler),
+/// so the first local login after this shipped correctly triggers forced WebAuthn
+/// enrollment instead of accepting this TOTP secret - expected, not a regression. A
+/// WebAuthn credential can't be pre-seeded the way a TOTP secret can, since the server
+/// only ever stores a public key, never anything generable without a real authenticator.</summary>
 public static class DevelopmentAdminSeeder
 {
     public const string Email = "admin@crossledger.local";

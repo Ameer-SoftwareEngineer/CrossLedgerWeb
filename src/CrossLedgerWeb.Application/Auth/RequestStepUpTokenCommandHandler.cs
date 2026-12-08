@@ -21,6 +21,9 @@ public sealed class RequestStepUpTokenCommandHandler : IRequestHandler<RequestSt
     private readonly ITwoFactorCredentialRepository _credentials;
     private readonly IUsedTotpCodeRepository _usedCodes;
     private readonly ITotpProvider _totp;
+    private readonly IWebAuthnCredentialRepository _webAuthnCredentials;
+    private readonly IWebAuthnService _webAuthnService;
+    private readonly IWebAuthnCeremonyTokenValidator _webAuthnCeremonyValidator;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
     private readonly ISecurityAuditLogRepository _auditLog;
     private readonly IRequestContextAccessor _requestContext;
@@ -30,6 +33,9 @@ public sealed class RequestStepUpTokenCommandHandler : IRequestHandler<RequestSt
         ITwoFactorCredentialRepository credentials,
         IUsedTotpCodeRepository usedCodes,
         ITotpProvider totp,
+        IWebAuthnCredentialRepository webAuthnCredentials,
+        IWebAuthnService webAuthnService,
+        IWebAuthnCeremonyTokenValidator webAuthnCeremonyValidator,
         IJwtTokenGenerator jwtTokenGenerator,
         ISecurityAuditLogRepository auditLog,
         IRequestContextAccessor requestContext,
@@ -38,6 +44,9 @@ public sealed class RequestStepUpTokenCommandHandler : IRequestHandler<RequestSt
         _credentials = credentials;
         _usedCodes = usedCodes;
         _totp = totp;
+        _webAuthnCredentials = webAuthnCredentials;
+        _webAuthnService = webAuthnService;
+        _webAuthnCeremonyValidator = webAuthnCeremonyValidator;
         _jwtTokenGenerator = jwtTokenGenerator;
         _auditLog = auditLog;
         _requestContext = requestContext;
@@ -46,30 +55,64 @@ public sealed class RequestStepUpTokenCommandHandler : IRequestHandler<RequestSt
 
     public async Task<StepUpTokenResult> Handle(RequestStepUpTokenCommand request, CancellationToken cancellationToken)
     {
-        var credential = await _credentials.GetByUserIdAsync(request.UserId, cancellationToken);
-        if (credential is null || !credential.IsEnabled)
-            throw new TwoFactorNotEnabledException();
-
         var now = _clock.UtcNow;
 
-        if (await _usedCodes.IsActiveAsync(request.UserId, request.Code, now, cancellationToken))
+        if (!string.IsNullOrEmpty(request.WebAuthnCeremonyToken))
         {
-            await RecordAsync(request, succeeded: false, "CodeReplayed", cancellationToken);
-            throw new TotpCodeReplayedException();
+            await VerifyWebAuthnAsync(request, now, cancellationToken);
+        }
+        else
+        {
+            var credential = await _credentials.GetByUserIdAsync(request.UserId, cancellationToken);
+            if (credential is null || !credential.IsEnabled)
+                throw new TwoFactorNotEnabledException();
+
+            if (await _usedCodes.IsActiveAsync(request.UserId, request.Code, now, cancellationToken))
+            {
+                await RecordAsync(request, succeeded: false, "CodeReplayed", cancellationToken);
+                throw new TotpCodeReplayedException();
+            }
+
+            if (!_totp.VerifyCode(credential.Secret, request.Code))
+            {
+                await RecordAsync(request, succeeded: false, "InvalidCode", cancellationToken);
+                throw new InvalidTotpCodeException();
+            }
+
+            _usedCodes.Add(new UsedTotpCode(UsedTotpCodeId.New(), request.UserId, request.Code, now, now + UsedCodeRetention));
         }
 
-        if (!_totp.VerifyCode(credential.Secret, request.Code))
-        {
-            await RecordAsync(request, succeeded: false, "InvalidCode", cancellationToken);
-            throw new InvalidTotpCodeException();
-        }
-
-        _usedCodes.Add(new UsedTotpCode(UsedTotpCodeId.New(), request.UserId, request.Code, now, now + UsedCodeRetention));
         await RecordAsync(request, succeeded: true, failureReason: null, cancellationToken);
 
         var token = _jwtTokenGenerator.GenerateStepUpToken(request.UserId, request.Operation);
 
         return new StepUpTokenResult(token.Value, token.ExpiresAt);
+    }
+
+    private async Task VerifyWebAuthnAsync(RequestStepUpTokenCommand request, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var ceremony = _webAuthnCeremonyValidator.Validate(request.WebAuthnCeremonyToken!);
+        if (!ceremony.IsValid || ceremony.UserId != request.UserId)
+            throw new InvalidWebAuthnCeremonyException();
+
+        var candidates = await _webAuthnCredentials.GetByUserIdAsync(request.UserId, cancellationToken);
+        if (candidates.Count == 0)
+            throw new TwoFactorNotEnabledException();
+
+        var descriptors = candidates
+            .Select(c => new WebAuthnCredentialDescriptor(c.CredentialId, c.PublicKey, c.SignatureCounter))
+            .ToList();
+
+        var outcome = await _webAuthnService.CompleteAssertionAsync(
+            request.UserId, request.WebAuthnAssertionResponseJson ?? string.Empty, ceremony.OptionsJson!, descriptors, cancellationToken);
+        if (!outcome.Success)
+        {
+            await RecordAsync(request, succeeded: false, "InvalidCode", cancellationToken);
+            throw new InvalidTotpCodeException();
+        }
+
+        var matched = candidates.First(c => c.CredentialId.SequenceEqual(outcome.MatchedCredentialId!));
+        matched.UpdateSignatureCounter(outcome.NewSignatureCounter, now);
     }
 
     private Task RecordAsync(RequestStepUpTokenCommand request, bool succeeded, string? failureReason, CancellationToken cancellationToken) =>
