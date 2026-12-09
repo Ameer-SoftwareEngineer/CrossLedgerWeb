@@ -1,6 +1,6 @@
 # CrossLedger Threat Model
 
-Last reviewed: 2026-12-04, alongside the fraud-monitoring/account-takeover hardening round and the fixes in response to the external "CrossLedger Security Gaps" review. This document is maintained alongside the code, not written once and forgotten — update it whenever a new actor, asset, or control is added.
+Last reviewed: 2026-12-09, alongside closing the admin WebAuthn/FIDO2 2FA gap, a clean OWASP ZAP dynamic scan of the dev API, and the end-to-end IDOR regression suite. This document is maintained alongside the code, not written once and forgotten — update it whenever a new actor, asset, or control is added.
 
 ## Scope
 
@@ -35,7 +35,7 @@ CrossLedger is a multi-currency ledger, payments, and prepaid card-issuing platf
 **Controls:**
 - Every customer-facing by-id endpoint (wallets, transfers, payouts, cards, OTC) checks the resource's owner against the caller's id from the JWT before acting — fixed platform-wide in commit `45c7912` after an earlier audit found a bypass. See `CreateTransferCommandHandler.cs`, `GetWalletBalanceQueryHandler.cs`, every handler under `src/CrossLedgerWeb.Application/Cards/`.
 - Ownership failures return `404`, never `403` — this is deliberate: confirming a resource *exists* but isn't yours is itself a leak (`DomainExceptionHandler.cs`).
-- **Residual gap:** the ownership checks are unit-tested against mocked repositories, but there is no end-to-end `WebApplicationFactory`-based test proving a real second customer's real JWT gets a real HTTP 404 from the real pipeline. Tracked as follow-up work alongside this document's authoring.
+- **Closed:** `tests/CrossLedgerWeb.Integration.Tests/Security/IdorRegressionTests.cs` proves this end-to-end against the real HTTP pipeline (real `JwtBearer` auth, real controllers/handlers, a real LocalDB-backed database) — a second customer's real access token gets a real 404 from wallet balance/transactions/statement, a transfer's ledger entries, and OTC-request rejection. Cards and OTC-create are deliberately not covered by this suite (disproportionate setup cost — see the file's own doc comment for why); cards' ownership checks are instead independently verified at the code level, one handler at a time.
 
 ### Outside attacker → authentication surface
 
@@ -105,4 +105,4 @@ CrossLedger is a multi-currency ledger, payments, and prepaid card-issuing platf
 - **No independent penetration test has been performed.** Everything above is reasoning about the code and automated scanning, not an external attacker's attempt.
 - **Email and SMS delivery are development-log stubs**, not real providers — 2FA SMS codes and password-reset tokens are masked before being written to the dev log, but no real message is ever sent until a real provider is configured.
 - **The system has never been deployed.** `infra/main.bicep` is authored and syntax-validated (Managed Identity, Key Vault, TLS 1.2 minimums, an admin IP allow-list, Defender for Cloud, resource locks, a Front Door WAF, baseline alerting) but intentionally never run against a real Azure subscription — that's the maintainer's deliberate decision, made to avoid cloud spend/exposure before the project is ready, not an oversight.
-- **No OWASP ZAP or other dynamic scan has been run against a live instance.**
+- **A dynamic scan has been run against the dev API, but not the frontend or a production-like environment.** An OWASP ZAP 2.17.1 active+passive baseline scan (spider + full active-scan policy: SQLi, XSS, path traversal, RCE, SSRF-adjacent probes, etc.) was run on 2026-12-07 against the local dev API (`http://localhost:5011`) using real dev-seeded customer and admin JWTs, covering all 68 OpenAPI-documented paths — result: 0 High/Medium/Low findings across ~40,800 requests (386 informational-only alerts). This is a point-in-time result on a snapshot of the app, not an ongoing guarantee, and it never touched the Blazor frontend directly or a deployed/production-configured instance.
