@@ -101,6 +101,18 @@ public sealed class IdentityService : IIdentityService
             user.RegistrationStatus);
     }
 
+    public async Task<RecipientProfile?> FindTransferRecipientAsync(string email, CancellationToken cancellationToken)
+    {
+        var user = await _userManager.FindByEmailAsync(email);
+        if (user is null || user.RegistrationStatus != RegistrationStatus.Approved)
+            return null;
+
+        if (!await _userManager.IsInRoleAsync(user, Roles.Customer))
+            return null;
+
+        return new RecipientProfile(new UserId(user.Id), user.FirstName, user.LastName);
+    }
+
     public async Task<TwoFactorPhoneStatus> GetTwoFactorPhoneStatusAsync(UserId userId, CancellationToken cancellationToken)
     {
         var user = await _userManager.FindByIdAsync(userId.Value.ToString());

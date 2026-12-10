@@ -1,6 +1,6 @@
 # CrossLedger Threat Model
 
-Last reviewed: 2026-12-09, alongside closing the admin WebAuthn/FIDO2 2FA gap, a clean OWASP ZAP dynamic scan of the dev API, and the end-to-end IDOR regression suite. This document is maintained alongside the code, not written once and forgotten — update it whenever a new actor, asset, or control is added.
+Last reviewed: 2026-12-09, alongside closing the admin WebAuthn/FIDO2 2FA gap, a clean OWASP ZAP dynamic scan of the dev API, the end-to-end IDOR regression suite, and adding send-to-another-customer transfers. This document is maintained alongside the code, not written once and forgotten — update it whenever a new actor, asset, or control is added.
 
 ## Scope
 
@@ -36,6 +36,17 @@ CrossLedger is a multi-currency ledger, payments, and prepaid card-issuing platf
 - Every customer-facing by-id endpoint (wallets, transfers, payouts, cards, OTC) checks the resource's owner against the caller's id from the JWT before acting — fixed platform-wide in commit `45c7912` after an earlier audit found a bypass. See `CreateTransferCommandHandler.cs`, `GetWalletBalanceQueryHandler.cs`, every handler under `src/CrossLedgerWeb.Application/Cards/`.
 - Ownership failures return `404`, never `403` — this is deliberate: confirming a resource *exists* but isn't yours is itself a leak (`DomainExceptionHandler.cs`).
 - **Closed:** `tests/CrossLedgerWeb.Integration.Tests/Security/IdorRegressionTests.cs` proves this end-to-end against the real HTTP pipeline (real `JwtBearer` auth, real controllers/handlers, a real LocalDB-backed database) — a second customer's real access token gets a real 404 from wallet balance/transactions/statement, a transfer's ledger entries, and OTC-request rejection. Cards and OTC-create are deliberately not covered by this suite (disproportionate setup cost — see the file's own doc comment for why); cards' ownership checks are instead independently verified at the code level, one handler at a time.
+
+### Customer → another customer, by consent (send-to-another-customer transfers)
+
+**Threat:** `CreateTransferCommandHandler` deliberately never ownership-checks the *target* wallet — it's the recipient's wallet, shared like an account number, which is how a transfer legitimately reaches someone else. Letting the frontend's Send Money flow actually address another customer (instead of only ever resolving to the caller's own wallet) requires a way to turn "an email" into "a wallet id," which is itself a narrow, intentional exception to the "never confirm whether an account exists" rule every other endpoint in this document follows (e.g. `forgot-password` always returns `204` regardless of whether the email matches an account).
+
+**Controls:**
+- `GET /api/v1/transfers/resolve-recipient` (`ResolveTransferRecipientQueryHandler.cs`) only ever reveals a truncated first-name + last-initial (e.g. "Jane D.") — never the full name, email, or anything else — and only for an `Approved`, `Customer`-role account that holds a wallet in the requested currency.
+- The same `404 RECIPIENT_NOT_FOUND` is returned whether the email doesn't match any account, the account isn't an approved customer, or it simply has no wallet in that currency — no distinguishing signal either way (see `IdentityService.FindTransferRecipientAsync`).
+- The endpoint sits under `TransfersController`'s class-level `MoneyMovement` rate limit (20/min per authenticated caller) — this doubles as an anti-enumeration throttle here, not just an abuse guard like it is on every other endpoint in that controller.
+- Accepted residual risk: a malicious *authenticated* customer could still use this, slowly, to probe whether a specific email is a CrossLedger customer with a given currency wallet — a minor information leak, traded for the ability to show the sender who they're about to pay before they commit to it. This is the same trade every real P2P payment app (Venmo, Wise, Cash App) makes.
+- `tests/CrossLedgerWeb.Integration.Tests/Security/SendToAnotherCustomerTests.cs` proves the full loop end-to-end against the real HTTP pipeline: one real customer resolves a second real customer by email, pays their resolved wallet, and the recipient's real balance moves.
 
 ### Outside attacker → authentication surface
 

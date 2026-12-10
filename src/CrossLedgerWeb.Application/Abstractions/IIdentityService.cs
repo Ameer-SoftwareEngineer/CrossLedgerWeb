@@ -21,6 +21,12 @@ public interface IIdentityService
     /// shape.</summary>
     Task<MyProfile?> GetMyProfileAsync(UserId userId, CancellationToken cancellationToken);
 
+    /// <summary>Resolves a transfer recipient by email - null if there's no account with
+    /// that email, it isn't Approved, or it doesn't hold the Customer role. Never reveals
+    /// which of those is the actual reason (no account-enumeration oracle), and only ever
+    /// returns the minimal <see cref="RecipientProfile"/> shape, not the full profile.</summary>
+    Task<RecipientProfile?> FindTransferRecipientAsync(string email, CancellationToken cancellationToken);
+
     /// <summary>Silently no-ops if the email doesn't match an account - the caller
     /// always reports success either way, so a wrong email can never be distinguished
     /// from a right one (no account-enumeration oracle).</summary>

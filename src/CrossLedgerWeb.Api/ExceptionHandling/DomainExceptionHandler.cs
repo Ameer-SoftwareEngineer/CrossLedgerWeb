@@ -33,6 +33,7 @@ public sealed class DomainExceptionHandler : IExceptionHandler
         var (statusCode, title, code) = exception switch
         {
             WalletNotFoundException => (StatusCodes.Status404NotFound, "Wallet not found", "WALLET_NOT_FOUND"),
+            RecipientNotFoundException => (StatusCodes.Status404NotFound, "Recipient not found", "RECIPIENT_NOT_FOUND"),
             TransferNotFoundException => (StatusCodes.Status404NotFound, "Transfer not found", "TRANSFER_NOT_FOUND"),
             UserNotFoundException => (StatusCodes.Status404NotFound, "User not found", "USER_NOT_FOUND"),
             QuoteNotFoundException => (StatusCodes.Status404NotFound, "Quote not found", "QUOTE_NOT_FOUND"),

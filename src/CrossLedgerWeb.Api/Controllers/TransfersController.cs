@@ -61,6 +61,26 @@ public sealed class TransfersController : ControllerBase
         return StatusCode(StatusCodes.Status201Created, response);
     }
 
+    /// <summary>Turns a recipient's email + currency into a wallet id to send to, for the
+    /// send-to-another-customer flow - returns a truncated first-name + last-initial only
+    /// (e.g. "Jane D."), and the same 404 whether the email doesn't exist, isn't an
+    /// approved customer, or just has no wallet in that currency. The class-level
+    /// MoneyMovement rate limit (20/min/caller) doubles as this endpoint's
+    /// anti-enumeration throttle, not just an abuse guard.</summary>
+    [HttpGet("resolve-recipient")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType<ResolveTransferRecipientResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<ResolveTransferRecipientResponse>> ResolveRecipient(
+        [FromQuery] string email, [FromQuery] string currency, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var userId))
+            return Unauthorized();
+
+        var result = await _mediator.Send(new ResolveTransferRecipientQuery(email, currency, userId), cancellationToken);
+
+        return Ok(new ResolveTransferRecipientResponse(result.WalletId.Value, result.DisplayName));
+    }
+
     /// <summary>Backs the Ledger Viewer (specification 9) - every entry a transfer
     /// posted, across all the wallets it touched, so the double-entry breakdown is
     /// visible in one call. 404s identically whether the transfer doesn't exist or the
