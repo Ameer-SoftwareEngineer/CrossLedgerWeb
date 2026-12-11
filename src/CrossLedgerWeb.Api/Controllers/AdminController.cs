@@ -174,6 +174,26 @@ public sealed class AdminController : ControllerBase
         return NoContent();
     }
 
+    [HttpPost("cards/{cardId:guid}/return")]
+    public async Task<IActionResult> MarkCardReturned(Guid cardId, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        await _mediator.Send(new MarkCardReturnedCommand(new CardId(cardId), adminUserId), cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPost("cards/{cardId:guid}/fail-delivery")]
+    public async Task<IActionResult> MarkCardFailed(Guid cardId, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        await _mediator.Send(new MarkCardFailedCommand(new CardId(cardId), adminUserId), cancellationToken);
+        return NoContent();
+    }
+
     /// <summary>Authorization holds stuck on an over-capture the card wallet couldn't
     /// cover (specification 12.3's "partial and incremental captures" taken to its unhappy
     /// extreme) - CaptureCardAuthorizationCommandHandler's own doc comment covers why this

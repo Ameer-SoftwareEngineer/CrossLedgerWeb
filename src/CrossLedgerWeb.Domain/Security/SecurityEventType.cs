@@ -25,6 +25,8 @@ public enum SecurityEventType
     ManualReviewResolved,
     CardMarkedShipped,
     CardMarkedDelivered,
+    CardMarkedReturned,
+    CardMarkedFailed,
 
     // Fraud-monitoring agent events below. NewDeviceLoginDetected is written inline by
     // VerifyTwoFactorLoginCommandHandler (UserId is the logging-in user, same convention
