@@ -66,6 +66,32 @@ public class ReissueCardCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_carries_the_old_cards_spending_controls_forward_to_the_replacement()
+    {
+        var walletId = WalletId.New();
+        var oldCard = NewActiveCard(walletId);
+        oldCard.SetSpendingLimit(250m);
+        oldCard.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string> { "US" }, 50m, 500m);
+        var wallet = new Wallet(walletId, Owner, Usd, WalletKind.Card);
+
+        _cards.Setup(x => x.GetByIdAsync(oldCard.Id, It.IsAny<CancellationToken>())).ReturnsAsync(oldCard);
+        _wallets.Setup(x => x.GetByIdAsync(walletId, It.IsAny<CancellationToken>())).ReturnsAsync(wallet);
+
+        Card? addedCard = null;
+        _cards.Setup(x => x.Add(It.IsAny<Card>())).Callback<Card>(c => addedCard = c);
+
+        await CreateHandler().Handle(new ReissueCardCommand(oldCard.Id, Owner, null), CancellationToken.None);
+
+        addedCard.Should().NotBeNull();
+        addedCard!.SpendingLimit.Should().Be(250m);
+        addedCard.BlockedMerchantCategoryCodes.Should().BeEquivalentTo(new[] { "7995" });
+        addedCard.AllowedCountries.Should().BeEquivalentTo(new[] { "US" });
+        addedCard.DailySpendingLimit.Should().Be(50m);
+        addedCard.MonthlySpendingLimit.Should().Be(500m);
+        addedCard.HasPin.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Handle_throws_when_the_old_card_is_already_closed()
     {
         var walletId = WalletId.New();

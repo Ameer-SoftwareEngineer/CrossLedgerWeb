@@ -15,6 +15,9 @@ namespace CrossLedgerWeb.Application.Cards;
 /// and the new card still starts PendingApproval like any other issuance - a replacement
 /// deserves the same admin review gate, not a special-cased fast path.
 ///
+/// The replacement also inherits the old card's SpendingLimit and spending controls (MCC
+/// blocklist, country allowlist, daily/monthly caps) - only the PIN resets, deliberately.
+///
 /// Known, documented gap: if the old card was Stripe-issued (StripeCardholderId set), its
 /// Stripe-side card is left active rather than explicitly canceled via Stripe's own API.
 /// CrossLedger's own Close() already blocks it from ever being authorized again regardless
@@ -58,6 +61,14 @@ public sealed class ReissueCardCommandHandler : IRequestHandler<ReissueCardComma
             oldCard.SourceOfFunds, oldCard.EstimatedGrossAnnualIncome, oldCard.EstimatedNetWorth, oldCard.IsActivelyEmployed,
             oldCard.EmployerCompanyName, oldCard.JobTitle, oldCard.RegisteredAddress, shippingAddress,
             issued.StripeCardholderId, issued.StripeCardId, oldCard.Id);
+
+        // Carry the old card's spending controls forward - a replacement for a lost/stolen
+        // card should inherit the same restrictions the owner already chose, not quietly
+        // reset to unrestricted. The PIN is intentionally NOT carried over: it's tied to the
+        // old physical card and resetting it is the safer default for a lost/stolen reissue.
+        newCard.SetSpendingLimit(oldCard.SpendingLimit);
+        newCard.SetSpendingControls(oldCard.BlockedMerchantCategoryCodes, oldCard.AllowedCountries, oldCard.DailySpendingLimit, oldCard.MonthlySpendingLimit);
+
         _cards.Add(newCard);
 
         var wallet = await _wallets.GetByIdAsync(newCard.CardWalletId, cancellationToken);
