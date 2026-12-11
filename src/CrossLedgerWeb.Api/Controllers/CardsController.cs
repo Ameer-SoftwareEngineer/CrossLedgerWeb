@@ -212,7 +212,9 @@ public sealed class CardsController : ControllerBase
             return Unauthorized();
 
         var result = await _mediator.Send(
-            new SimulateCardPurchaseCommand(new CardId(cardId), userId, request.MerchantName, request.Amount, idempotencyKey),
+            new SimulateCardPurchaseCommand(
+                new CardId(cardId), userId, request.MerchantName, request.Amount, idempotencyKey,
+                request.MerchantCategoryCode, request.MerchantCountry),
             cancellationToken);
 
         var response = new CardPurchaseResponse(

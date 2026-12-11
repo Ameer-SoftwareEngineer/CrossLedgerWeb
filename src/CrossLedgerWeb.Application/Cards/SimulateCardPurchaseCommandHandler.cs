@@ -12,7 +12,11 @@ namespace CrossLedgerWeb.Application.Cards;
 /// cardholder's wallet, credit the platform's merchant settlement account for that
 /// currency), so the purchase shows up in Transaction History exactly like any other
 /// debit, and enforces the same card-state/spending-limit checks the entity itself
-/// owns.</summary>
+/// owns, plus the MCC/country/daily/monthly spending controls (see
+/// Card.EnsureMeetsSpendingControls) - the same policy
+/// DecideCardAuthorizationCommandHandler enforces for a real Stripe Issuing
+/// authorization, so a customer's saved controls aren't silently a no-op in the
+/// dev-simulated environment where no webhook ever fires.</summary>
 public sealed class SimulateCardPurchaseCommandHandler : IRequestHandler<SimulateCardPurchaseCommand, SimulateCardPurchaseResult>
 {
     private readonly ICardRepository _cards;
@@ -43,6 +47,16 @@ public sealed class SimulateCardPurchaseCommandHandler : IRequestHandler<Simulat
 
         var amount = new Money(request.Amount, card.Currency);
         card.EnsureCanSpend(amount);
+
+        decimal spentInLastDay = 0m;
+        if (card.DailySpendingLimit is not null)
+            spentInLastDay = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromHours(24), cancellationToken);
+
+        decimal spentInLastMonth = 0m;
+        if (card.MonthlySpendingLimit is not null)
+            spentInLastMonth = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromDays(30), cancellationToken);
+
+        card.EnsureMeetsSpendingControls(amount, request.MerchantCategoryCode, request.MerchantCountry, spentInLastDay, spentInLastMonth);
 
         var wallet = await _wallets.GetByIdAsync(card.CardWalletId, cancellationToken)
             ?? throw new WalletNotFoundException(card.CardWalletId);

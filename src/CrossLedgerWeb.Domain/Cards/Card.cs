@@ -36,8 +36,10 @@ public sealed class Card
 
     /// <summary>Raw merchant category codes (e.g. "7995" for gambling) this card refuses
     /// to authorize against - empty means no category restriction. Checked by
-    /// DecideCardAuthorizationCommandHandler against the webhook's own merchant_data, not
-    /// by this entity (it has no notion of "the current authorization attempt").</summary>
+    /// EnsureMeetsSpendingControls against the current attempt's own merchant data, not
+    /// read directly by this entity (it has no notion of "the current authorization
+    /// attempt") - see that method's two callers, DecideCardAuthorizationCommandHandler
+    /// and SimulateCardPurchaseCommandHandler.</summary>
     public IReadOnlySet<string> BlockedMerchantCategoryCodes { get; private set; } = new HashSet<string>();
 
     /// <summary>ISO-2 country codes this card may be used in - empty means unrestricted,
@@ -48,7 +50,7 @@ public sealed class Card
     /// attempt, not calendar day/month boundaries - the same rolling-window reasoning
     /// AuthorizationHoldDays already uses, avoiding timezone/month-length edge cases).
     /// Measured against captured CardPurchase history, not open holds - see
-    /// DecideCardAuthorizationCommandHandler.</summary>
+    /// EnsureMeetsSpendingControls and its two callers.</summary>
     public decimal? DailySpendingLimit { get; private set; }
     public decimal? MonthlySpendingLimit { get; private set; }
 
@@ -338,7 +340,9 @@ public sealed class Card
     /// <summary>Throws if this card cannot be used for a purchase of this amount right
     /// now - not Active, over the per-purchase spending limit, or (for a physical card)
     /// not yet activated. Whether the card's own wallet actually holds enough funds is
-    /// Wallet.Debit's concern, checked when the purchase is posted, not this entity's.</summary>
+    /// Wallet.Debit's concern, checked when the purchase is posted, not this entity's. See
+    /// also EnsureMeetsSpendingControls for the MCC/country/daily/monthly checks this
+    /// method does not cover.</summary>
     public void EnsureCanSpend(Money amount)
     {
         if (Status != CardStatus.Active)
@@ -349,6 +353,36 @@ public sealed class Card
 
         if (SpendingLimit is { } limit && amount.Amount > limit)
             throw new CardSpendingLimitExceededException(Id, amount.Amount, limit);
+    }
+
+    /// <summary>A second, separate gate from EnsureCanSpend - the MCC blocklist, country
+    /// allowlist, and rolling daily/monthly spend caps (see SetSpendingControls). Kept
+    /// separate because, unlike card state and the per-purchase SpendingLimit,
+    /// EnsureCanSpend has no need for the current attempt's merchant data or purchase
+    /// history - this entity has no notion of "the current authorization attempt" or a
+    /// repository, so the caller gathers merchantCategoryCode/merchantCountry and the two
+    /// already-spent rolling-window totals itself. Both DecideCardAuthorizationCommandHandler
+    /// (webhook-driven, real-time Stripe Issuing auth) and SimulateCardPurchaseCommandHandler
+    /// (customer-driven, dev-simulated purchase) call this one method with their own
+    /// request's data, so this policy can never drift between the two enforcement paths.</summary>
+    public void EnsureMeetsSpendingControls(
+        Money amount,
+        string? merchantCategoryCode,
+        string? merchantCountry,
+        decimal spentInLastDay,
+        decimal spentInLastMonth)
+    {
+        if (merchantCategoryCode is not null && BlockedMerchantCategoryCodes.Contains(merchantCategoryCode))
+            throw new CardMerchantCategoryBlockedException(Id, merchantCategoryCode);
+
+        if (merchantCountry is not null && AllowedCountries.Count > 0 && !AllowedCountries.Contains(merchantCountry))
+            throw new CardCountryNotAllowedException(Id, merchantCountry);
+
+        if (DailySpendingLimit is { } dailyLimit && spentInLastDay + amount.Amount > dailyLimit)
+            throw new CardDailySpendingLimitExceededException(Id, amount.Amount, spentInLastDay, dailyLimit);
+
+        if (MonthlySpendingLimit is { } monthlyLimit && spentInLastMonth + amount.Amount > monthlyLimit)
+            throw new CardMonthlySpendingLimitExceededException(Id, amount.Amount, spentInLastMonth, monthlyLimit);
     }
 
     public void MarkShipped(string carrier, string trackingNumber, DateTimeOffset shippedAt)

@@ -19,9 +19,14 @@ namespace CrossLedgerWeb.Application.Cards;
 ///
 /// Every decline reason that depends only on the card's own state or policy (frozen/
 /// not-active/not-activated, spending-limit-exceeded, MCC, country, daily/monthly limits)
-/// is decided here in plain C#/EF - none of those race against a concurrent request. Only
-/// the final "is there enough available balance right now" decision, and the one resulting
-/// CardAuthorizations insert, are delegated to ICardAuthorizationHoldReservation
+/// is decided here in plain C#/EF, via Card.EnsureCanSpend and Card.EnsureMeetsSpendingControls
+/// - none of those race against a concurrent request. The MCC/country/daily/monthly policy
+/// itself lives in EnsureMeetsSpendingControls (not inline here) so it can't drift from
+/// SimulateCardPurchaseCommandHandler, the other caller of that same method - this handler's
+/// job is just to gather this request's merchant data and this card's rolling spend totals,
+/// then translate whichever exception comes back into this webhook's own decline-reason
+/// string. Only the final "is there enough available balance right now" decision, and the
+/// one resulting CardAuthorizations insert, are delegated to ICardAuthorizationHoldReservation
 /// (dbo.usp_ReserveCardAuthorizationHold) - that is the one check that previously raced
 /// (two concurrent requests could both read the same available balance before either's
 /// hold landed, and both approve), and the fix is the same locking usp_PostTransfer already
@@ -95,11 +100,27 @@ public sealed class DecideCardAuthorizationCommandHandler : IRequestHandler<Deci
 
         var amount = new Money(ToDecimalAmount(request.AmountMinorUnits, currency.DecimalPlaces), currency);
 
+        // Spend totals needed by EnsureMeetsSpendingControls's daily/monthly checks -
+        // gathered up front (only when the matching limit is actually configured) rather
+        // than short-circuited on an earlier MCC/country decline, since both checks now
+        // live behind one entity method call. One extra cheap indexed read on an
+        // already-declining request is an acceptable trade for the two enforcement paths
+        // (this webhook-driven one and SimulateCardPurchaseCommandHandler's customer-driven
+        // one) never being able to drift apart.
+        decimal spentInLastDay = 0m;
+        if (card.DailySpendingLimit is not null)
+            spentInLastDay = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromHours(24), cancellationToken);
+
+        decimal spentInLastMonth = 0m;
+        if (card.MonthlySpendingLimit is not null)
+            spentInLastMonth = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromDays(30), cancellationToken);
+
         string? declineReason = null;
 
         try
         {
             card.EnsureCanSpend(amount);
+            card.EnsureMeetsSpendingControls(amount, request.MerchantCategoryCode, request.MerchantCountry, spentInLastDay, spentInLastMonth);
         }
         catch (InvalidCardStateException)
         {
@@ -113,33 +134,21 @@ public sealed class DecideCardAuthorizationCommandHandler : IRequestHandler<Deci
         {
             declineReason = "spending_limit_exceeded";
         }
-
-        // Policy checks beyond Card's own invariants - these need the current
-        // authorization attempt's merchant data and purchase history, neither of which
-        // Card.EnsureCanSpend has access to, so they live here rather than as thrown
-        // domain exceptions.
-        if (declineReason is null && request.MerchantCategoryCode is { } mcc && card.BlockedMerchantCategoryCodes.Contains(mcc))
+        catch (CardMerchantCategoryBlockedException)
         {
             declineReason = "card_category_blocked";
         }
-
-        if (declineReason is null && request.MerchantCountry is { } country && card.AllowedCountries.Count > 0 && !card.AllowedCountries.Contains(country))
+        catch (CardCountryNotAllowedException)
         {
             declineReason = "country_not_allowed";
         }
-
-        if (declineReason is null && card.DailySpendingLimit is { } dailyLimit)
+        catch (CardDailySpendingLimitExceededException)
         {
-            var spentToday = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromHours(24), cancellationToken);
-            if (spentToday + amount.Amount > dailyLimit)
-                declineReason = "daily_limit_exceeded";
+            declineReason = "daily_limit_exceeded";
         }
-
-        if (declineReason is null && card.MonthlySpendingLimit is { } monthlyLimit)
+        catch (CardMonthlySpendingLimitExceededException)
         {
-            var spentThisMonth = await _purchases.GetSpendTotalAsync(card.Id, _clock.UtcNow - TimeSpan.FromDays(30), cancellationToken);
-            if (spentThisMonth + amount.Amount > monthlyLimit)
-                declineReason = "monthly_limit_exceeded";
+            declineReason = "monthly_limit_exceeded";
         }
 
         // Every non-financial decline is already decided - insert its audit row directly,

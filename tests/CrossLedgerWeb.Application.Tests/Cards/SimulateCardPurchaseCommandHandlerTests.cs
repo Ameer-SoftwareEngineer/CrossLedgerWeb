@@ -114,4 +114,71 @@ public class SimulateCardPurchaseCommandHandlerTests
 
         await act.Should().ThrowAsync<InsufficientFundsException>();
     }
+
+    [Fact]
+    public async Task Handle_throws_when_the_merchant_category_is_blocked()
+    {
+        _card.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string>(), null, null);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand() with { MerchantCategoryCode = "7995" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<CardMerchantCategoryBlockedException>();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_merchant_country_is_not_on_the_allow_list()
+    {
+        _card.SetSpendingControls(new HashSet<string>(), new HashSet<string> { "US" }, null, null);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand() with { MerchantCountry = "FR" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<CardCountryNotAllowedException>();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_todays_spend_plus_this_amount_exceeds_the_daily_limit()
+    {
+        _card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), 30m, null);
+        _purchases.Setup(x => x.GetSpendTotalAsync(_card.Id, Now - TimeSpan.FromHours(24), It.IsAny<CancellationToken>())).ReturnsAsync(10m);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(25m), CancellationToken.None);
+
+        await act.Should().ThrowAsync<CardDailySpendingLimitExceededException>();
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_this_months_spend_plus_this_amount_exceeds_the_monthly_limit()
+    {
+        _card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), null, 100m);
+        _purchases.Setup(x => x.GetSpendTotalAsync(_card.Id, Now - TimeSpan.FromDays(30), It.IsAny<CancellationToken>())).ReturnsAsync(90m);
+        var handler = CreateHandler();
+
+        var act = () => handler.Handle(ValidCommand(25m), CancellationToken.None);
+
+        await act.Should().ThrowAsync<CardMonthlySpendingLimitExceededException>();
+    }
+
+    [Fact]
+    public async Task Handle_never_queries_spend_totals_when_neither_daily_nor_monthly_limit_is_set()
+    {
+        var handler = CreateHandler();
+
+        await handler.Handle(ValidCommand(), CancellationToken.None);
+
+        _purchases.Verify(x => x.GetSpendTotalAsync(It.IsAny<CardId>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_succeeds_when_the_merchant_category_and_country_are_both_allowed()
+    {
+        _card.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string> { "US" }, null, null);
+        var handler = CreateHandler();
+
+        var result = await handler.Handle(ValidCommand() with { MerchantCategoryCode = "5812", MerchantCountry = "US" }, CancellationToken.None);
+
+        result.Amount.Should().Be(new Money(40m, Usd));
+    }
 }

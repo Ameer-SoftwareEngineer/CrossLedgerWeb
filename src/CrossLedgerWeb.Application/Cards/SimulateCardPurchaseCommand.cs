@@ -9,4 +9,6 @@ public sealed record SimulateCardPurchaseCommand(
     UserId CallerId,
     string MerchantName,
     decimal Amount,
-    string IdempotencyKey) : IRequest<SimulateCardPurchaseResult>, IIdempotentRequest;
+    string IdempotencyKey,
+    string? MerchantCategoryCode = null,
+    string? MerchantCountry = null) : IRequest<SimulateCardPurchaseResult>, IIdempotentRequest;

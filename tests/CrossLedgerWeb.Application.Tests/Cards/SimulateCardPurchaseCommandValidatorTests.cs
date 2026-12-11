@@ -55,4 +55,30 @@ public class SimulateCardPurchaseCommandValidatorTests
 
         _validator.TestValidate(command).ShouldHaveValidationErrorFor(x => x.Amount);
     }
+
+    [Fact]
+    public void A_merchant_category_code_longer_than_four_characters_fails()
+    {
+        var command = ValidCommand() with { MerchantCategoryCode = "12345" };
+
+        _validator.TestValidate(command).ShouldHaveValidationErrorFor(x => x.MerchantCategoryCode);
+    }
+
+    [Theory]
+    [InlineData("U")]
+    [InlineData("USA")]
+    public void A_merchant_country_that_is_not_exactly_two_characters_fails(string country)
+    {
+        var command = ValidCommand() with { MerchantCountry = country };
+
+        _validator.TestValidate(command).ShouldHaveValidationErrorFor(x => x.MerchantCountry);
+    }
+
+    [Fact]
+    public void Null_merchant_category_and_country_still_pass()
+    {
+        var result = _validator.TestValidate(ValidCommand() with { MerchantCategoryCode = null, MerchantCountry = null });
+
+        result.ShouldNotHaveAnyValidationErrors();
+    }
 }

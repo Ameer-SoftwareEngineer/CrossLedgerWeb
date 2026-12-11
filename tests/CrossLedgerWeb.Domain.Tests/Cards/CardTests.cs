@@ -262,6 +262,135 @@ public class CardTests
     }
 
     [Fact]
+    public void EnsureMeetsSpendingControls_throws_when_the_merchant_category_is_blocked()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string>(), null, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), "7995", null, 0m, 0m);
+
+        act.Should().Throw<CardMerchantCategoryBlockedException>();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_a_merchant_category_that_is_not_blocked()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string>(), null, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), "5812", null, 0m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_a_null_merchant_category_even_with_a_non_empty_block_list()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string> { "7995" }, new HashSet<string>(), null, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), null, null, 0m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_throws_when_the_country_is_not_on_a_non_empty_allow_list()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string> { "US" }, null, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), null, "FR", 0m, 0m);
+
+        act.Should().Throw<CardCountryNotAllowedException>();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_any_country_when_the_allow_list_is_empty()
+    {
+        var card = NewCard();
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), null, "FR", 0m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_a_null_country()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string> { "US" }, null, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(10m, Usd), null, null, 0m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_throws_when_todays_spend_plus_this_amount_exceeds_the_daily_limit()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), 100m, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(0.01m, Usd), null, null, 100m, 0m);
+
+        act.Should().Throw<CardDailySpendingLimitExceededException>();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_spend_at_exactly_the_daily_limit()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), 100m, null);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(40m, Usd), null, null, 60m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_any_spend_when_no_daily_limit_is_set()
+    {
+        var card = NewCard();
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(1_000_000m, Usd), null, null, 1_000_000m, 0m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_throws_when_this_months_spend_plus_this_amount_exceeds_the_monthly_limit()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), null, 1000m);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(0.01m, Usd), null, null, 0m, 1000m);
+
+        act.Should().Throw<CardMonthlySpendingLimitExceededException>();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_spend_at_exactly_the_monthly_limit()
+    {
+        var card = NewCard();
+        card.SetSpendingControls(new HashSet<string>(), new HashSet<string>(), null, 1000m);
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(400m, Usd), null, null, 0m, 600m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void EnsureMeetsSpendingControls_allows_any_spend_when_no_monthly_limit_is_set()
+    {
+        var card = NewCard();
+
+        var act = () => card.EnsureMeetsSpendingControls(new Money(1_000_000m, Usd), null, null, 0m, 1_000_000m);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
     public void Constructor_starts_a_virtual_card_as_NotApplicable_fulfillment_and_already_activated()
     {
         var card = NewPendingCard();

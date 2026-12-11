@@ -12,5 +12,7 @@ public sealed class SimulateCardPurchaseCommandValidator : AbstractValidator<Sim
         RuleFor(x => x.MerchantName).NotEmpty().MaximumLength(100);
         RuleFor(x => x.Amount).GreaterThan(0m).LessThanOrEqualTo(limits.Value.MaxTransactionAmount);
         RuleFor(x => x.IdempotencyKey).NotEmpty().MaximumLength(128);
+        RuleFor(x => x.MerchantCategoryCode).MaximumLength(4).When(x => x.MerchantCategoryCode is not null);
+        RuleFor(x => x.MerchantCountry).Length(2).When(x => x.MerchantCountry is not null);
     }
 }
