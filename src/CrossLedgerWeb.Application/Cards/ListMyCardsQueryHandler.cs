@@ -28,7 +28,9 @@ public sealed class ListMyCardsQueryHandler : IRequestHandler<ListMyCardsQuery, 
                 card.Id, card.CardWalletId, card.Currency, card.CardType, card.CardholderName, card.Last4,
                 card.ExpiryMonth, card.ExpiryYear, card.Status, card.SpendingLimit, balance, card.IssuedAt,
                 card.BlockedMerchantCategoryCodes, card.AllowedCountries, card.DailySpendingLimit, card.MonthlySpendingLimit, card.HasPin,
-                card.FulfillmentStatus, card.ShippingCarrier, card.TrackingNumber, card.IsActivated, card.ReplacesCardId));
+                card.FulfillmentStatus, card.ShippingCarrier, card.TrackingNumber, card.IsActivated, card.ReplacesCardId,
+                card.SourceOfFunds, card.EstimatedGrossAnnualIncome, card.EstimatedNetWorth, card.IsActivelyEmployed,
+                card.EmployerCompanyName, card.JobTitle, card.RegisteredAddress, card.ShippingAddress));
         }
 
         return summaries;

@@ -22,4 +22,12 @@ public sealed record CardResponse(
     string? ShippingCarrier,
     string? TrackingNumber,
     bool IsActivated,
-    Guid? ReplacesCardId);
+    Guid? ReplacesCardId,
+    string SourceOfFunds,
+    decimal EstimatedGrossAnnualIncome,
+    decimal EstimatedNetWorth,
+    bool IsActivelyEmployed,
+    string? EmployerCompanyName,
+    string? JobTitle,
+    CardAddressDto RegisteredAddress,
+    CardAddressDto ShippingAddress);

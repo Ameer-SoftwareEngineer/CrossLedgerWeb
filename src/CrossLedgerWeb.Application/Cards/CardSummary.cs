@@ -25,4 +25,12 @@ public sealed record CardSummary(
     string? ShippingCarrier,
     string? TrackingNumber,
     bool IsActivated,
-    CardId? ReplacesCardId);
+    CardId? ReplacesCardId,
+    SourceOfFunds SourceOfFunds,
+    decimal EstimatedGrossAnnualIncome,
+    decimal EstimatedNetWorth,
+    bool IsActivelyEmployed,
+    string? EmployerCompanyName,
+    string? JobTitle,
+    CardAddress RegisteredAddress,
+    CardAddress ShippingAddress);

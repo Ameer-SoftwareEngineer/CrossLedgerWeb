@@ -66,6 +66,26 @@ public class ReissueCardCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_ships_the_replacement_to_the_requested_new_address_when_one_is_given()
+    {
+        var walletId = WalletId.New();
+        var oldCard = NewActiveCard(walletId);
+        var wallet = new Wallet(walletId, Owner, Usd, WalletKind.Card);
+        var newAddress = new CardAddress("456 Oak Ave", "2", "NY", "10001", "New York", "US");
+
+        _cards.Setup(x => x.GetByIdAsync(oldCard.Id, It.IsAny<CancellationToken>())).ReturnsAsync(oldCard);
+        _wallets.Setup(x => x.GetByIdAsync(walletId, It.IsAny<CancellationToken>())).ReturnsAsync(wallet);
+
+        Card? addedCard = null;
+        _cards.Setup(x => x.Add(It.IsAny<Card>())).Callback<Card>(c => addedCard = c);
+
+        await CreateHandler().Handle(new ReissueCardCommand(oldCard.Id, Owner, newAddress), CancellationToken.None);
+
+        addedCard.Should().NotBeNull();
+        addedCard!.ShippingAddress.Should().Be(newAddress);
+    }
+
+    [Fact]
     public async Task Handle_carries_the_old_cards_spending_controls_forward_to_the_replacement()
     {
         var walletId = WalletId.New();

@@ -57,7 +57,9 @@ public sealed class CardsController : ControllerBase
             result.CardId, result.CardWalletId, result.Currency, result.CardType, result.CardholderName,
             result.Last4, result.ExpiryMonth, result.ExpiryYear, result.Status, null, result.Balance, result.IssuedAt,
             Array.Empty<string>(), Array.Empty<string>(), null, null, false,
-            result.FulfillmentStatus, null, null, result.IsActivated, null));
+            result.FulfillmentStatus, null, null, result.IsActivated, null,
+            request.SourceOfFunds, request.EstimatedGrossAnnualIncome, request.EstimatedNetWorth, request.IsActivelyEmployed,
+            request.EmployerCompanyName, request.JobTitle, request.RegisteredAddress, request.ShippingAddress ?? request.RegisteredAddress));
     }
 
     [HttpGet]
@@ -73,7 +75,9 @@ public sealed class CardsController : ControllerBase
             c.CardId, c.CardWalletId, c.Currency, c.CardType, c.CardholderName, c.Last4,
             c.ExpiryMonth, c.ExpiryYear, c.Status, c.SpendingLimit, c.Balance, c.IssuedAt,
             c.BlockedMerchantCategoryCodes.ToList(), c.AllowedCountries.ToList(), c.DailySpendingLimit, c.MonthlySpendingLimit, c.HasPin,
-            c.FulfillmentStatus, c.ShippingCarrier, c.TrackingNumber, c.IsActivated, c.ReplacesCardId?.Value)).ToList();
+            c.FulfillmentStatus, c.ShippingCarrier, c.TrackingNumber, c.IsActivated, c.ReplacesCardId?.Value,
+            c.SourceOfFunds.ToString(), c.EstimatedGrossAnnualIncome, c.EstimatedNetWorth, c.IsActivelyEmployed,
+            c.EmployerCompanyName, c.JobTitle, ToAddressDto(c.RegisteredAddress), ToAddressDto(c.ShippingAddress))).ToList();
 
         return Ok(response);
     }
@@ -297,11 +301,17 @@ public sealed class CardsController : ControllerBase
         CardId cardId, WalletId cardWalletId, Currency currency, CardType cardType, string cardholderName,
         string last4, int expiryMonth, int expiryYear, CardStatus status, decimal? spendingLimit, decimal balance, DateTimeOffset issuedAt,
         IReadOnlyList<string> blockedMerchantCategoryCodes, IReadOnlyList<string> allowedCountries, decimal? dailySpendingLimit, decimal? monthlySpendingLimit, bool hasPin,
-        CardFulfillmentStatus fulfillmentStatus, string? shippingCarrier, string? trackingNumber, bool isActivated, Guid? replacesCardId) =>
+        CardFulfillmentStatus fulfillmentStatus, string? shippingCarrier, string? trackingNumber, bool isActivated, Guid? replacesCardId,
+        string sourceOfFunds, decimal estimatedGrossAnnualIncome, decimal estimatedNetWorth, bool isActivelyEmployed,
+        string? employerCompanyName, string? jobTitle, CardAddressDto registeredAddress, CardAddressDto shippingAddress) =>
         new(cardId.Value, cardWalletId.Value, currency.Code, cardType.ToString(), cardholderName, last4, expiryMonth, expiryYear, status.ToString(), spendingLimit, balance, issuedAt,
             blockedMerchantCategoryCodes, allowedCountries, dailySpendingLimit, monthlySpendingLimit, hasPin,
-            fulfillmentStatus.ToString(), shippingCarrier, trackingNumber, isActivated, replacesCardId);
+            fulfillmentStatus.ToString(), shippingCarrier, trackingNumber, isActivated, replacesCardId,
+            sourceOfFunds, estimatedGrossAnnualIncome, estimatedNetWorth, isActivelyEmployed, employerCompanyName, jobTitle, registeredAddress, shippingAddress);
 
     private static Domain.Cards.CardAddress ToDomainAddress(CardAddressDto dto) =>
         new(dto.Street, dto.Number, dto.State, dto.Postcode, dto.City, dto.Country);
+
+    private static CardAddressDto ToAddressDto(Domain.Cards.CardAddress address) =>
+        new(address.Street, address.Number, address.State, address.Postcode, address.City, address.Country);
 }
