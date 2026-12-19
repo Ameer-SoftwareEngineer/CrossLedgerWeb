@@ -25,8 +25,12 @@ public sealed class PayoutsController : ControllerBase
 
     /// <summary>Every mutating endpoint requires an Idempotency-Key header
     /// (specification 2.3) - a repeated key replays the stored response instead of
-    /// reserving and submitting the payout again.</summary>
+    /// reserving and submitting the payout again. RequireStepUp only actually challenges
+    /// the caller once Amount clears Limits:StepUpAbove, same threshold and operation a
+    /// high-value transfer uses - a payout is money leaving the platform entirely, so it
+    /// gets no weaker a gate than an internal transfer of the same size.</summary>
     [HttpPost]
+    [RequireStepUp(Operation = StepUpOperation.HighValueTransfer, ThresholdSetting = "Limits:StepUpAbove")]
     [ProducesResponseType<PayoutResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<PayoutResponse>> Create(
         CreatePayoutRequest request,
