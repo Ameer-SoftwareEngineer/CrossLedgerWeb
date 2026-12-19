@@ -63,7 +63,7 @@ public sealed class WalletsController : ControllerBase
         var wallets = await _mediator.Send(new ListMyWalletsQuery(userId), cancellationToken);
 
         var response = wallets
-            .Select(w => new WalletSummaryResponse(w.WalletId.Value, w.Currency.Code, w.Balance.Amount, w.Status.ToString()))
+            .Select(w => new WalletSummaryResponse(w.WalletId.Value, w.Currency.Code, w.Balance.Amount, w.Status.ToString(), w.FrozenAt, w.FrozenReason))
             .ToList();
 
         return Ok(response);
