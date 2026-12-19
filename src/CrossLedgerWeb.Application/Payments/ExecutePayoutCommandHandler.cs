@@ -20,6 +20,11 @@ namespace CrossLedgerWeb.Application.Payments;
 /// being treated as ambiguous-and-safe-to-query. Only a provider's own deterministic
 /// PayoutResult.Rejected triggers failover here - that gap is acknowledged, not silently
 /// papered over.
+///
+/// Also runs the same AML rolling-24h-limit pre-check CreateTransferCommandHandler
+/// does, before any funds are reserved - this is money leaving the platform, not a
+/// weaker-scrutiny path just because it goes out through a provider instead of to
+/// another wallet.
 /// </summary>
 public sealed class ExecutePayoutCommandHandler : IRequestHandler<ExecutePayoutCommand, ExecutePayoutResult>
 {
@@ -28,6 +33,7 @@ public sealed class ExecutePayoutCommandHandler : IRequestHandler<ExecutePayoutC
     private readonly IPayoutRepository _payouts;
     private readonly PaymentRoutingEngine _routingEngine;
     private readonly IReadOnlyDictionary<ProviderCode, IPaymentProvider> _providersByCode;
+    private readonly ITransferLimitsReader _transferLimits;
     private readonly IClock _clock;
 
     public ExecutePayoutCommandHandler(
@@ -36,6 +42,7 @@ public sealed class ExecutePayoutCommandHandler : IRequestHandler<ExecutePayoutC
         IPayoutRepository payouts,
         PaymentRoutingEngine routingEngine,
         IEnumerable<IPaymentProvider> providers,
+        ITransferLimitsReader transferLimits,
         IClock clock)
     {
         _wallets = wallets;
@@ -43,6 +50,7 @@ public sealed class ExecutePayoutCommandHandler : IRequestHandler<ExecutePayoutC
         _payouts = payouts;
         _routingEngine = routingEngine;
         _providersByCode = providers.ToDictionary(p => p.Code);
+        _transferLimits = transferLimits;
         _clock = clock;
     }
 
@@ -61,6 +69,14 @@ public sealed class ExecutePayoutCommandHandler : IRequestHandler<ExecutePayoutC
         var targetCurrency = Currency.From(request.TargetCurrencyCode);
         var corridor = new Corridor(sourceWallet.Currency, targetCurrency, request.DestinationCountry);
         var amount = new Money(request.Amount, sourceWallet.Currency);
+
+        // A payout sends money off the platform entirely - exactly the kind of
+        // transaction the AML rolling-24h limit exists to catch - so it gets the same
+        // pre-check CreateTransferCommandHandler runs before an internal transfer, not a
+        // weaker one just because the amount happens to leave via a provider instead.
+        var limitCheck = await _transferLimits.CheckAsync(sourceWallet.OwnerId, sourceWallet.Currency, request.Amount, cancellationToken);
+        if (limitCheck.ExceedsLimit)
+            throw new TransferLimitExceededException(sourceWallet.OwnerId, sourceWallet.Currency, limitCheck.ProjectedTotal, limitCheck.RollingLimit);
 
         var reserveWallet = await _reserveWallets.GetPayoutReserveWalletAsync(sourceWallet.Currency, cancellationToken);
 

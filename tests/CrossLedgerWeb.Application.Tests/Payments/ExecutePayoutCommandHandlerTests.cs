@@ -20,6 +20,7 @@ public class ExecutePayoutCommandHandlerTests
     private readonly Mock<IPayoutRepository> _payouts = new();
     private readonly Mock<IProviderStatsProvider> _stats = new();
     private readonly Mock<IRoutingAuditLog> _auditLog = new();
+    private readonly Mock<ITransferLimitsReader> _transferLimits = new();
     private readonly Mock<IClock> _clock = new();
 
     private readonly Wallet _sourceWallet;
@@ -34,6 +35,9 @@ public class ExecutePayoutCommandHandlerTests
         _wallets.Setup(x => x.GetByIdAsync(_sourceWallet.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_sourceWallet);
         _reserveWallets.Setup(x => x.GetPayoutReserveWalletAsync(Usd, It.IsAny<CancellationToken>())).ReturnsAsync(_reserveWallet);
         _stats.Setup(x => x.GetStatsAsync(It.IsAny<ProviderCode>(), It.IsAny<Currency>(), It.IsAny<CancellationToken>())).ReturnsAsync(ProviderStats.Unknown);
+        _transferLimits
+            .Setup(x => x.CheckAsync(It.IsAny<UserId>(), It.IsAny<Currency>(), It.IsAny<decimal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransferLimitCheck(0m, 0m, 10_000m, ExceedsLimit: false));
         _clock.Setup(x => x.UtcNow).Returns(Now);
     }
 
@@ -56,6 +60,7 @@ public class ExecutePayoutCommandHandlerTests
         _payouts.Object,
         new PaymentRoutingEngine(providers, _stats.Object, new ProviderQuoteScorer(), _auditLog.Object),
         providers,
+        _transferLimits.Object,
         _clock.Object);
 
     private ExecutePayoutCommand ValidCommand(decimal amount = 100m) => new(
@@ -170,5 +175,22 @@ public class ExecutePayoutCommandHandlerTests
 
         await act.Should().ThrowAsync<InsufficientFundsException>();
         provider.Verify(x => x.ExecuteAsync(It.IsAny<PayoutRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_throws_when_the_rolling_transfer_limit_is_exceeded_before_any_provider_is_contacted_or_funds_reserved()
+    {
+        _transferLimits
+            .Setup(x => x.CheckAsync(_sourceWallet.OwnerId, Usd, 100m, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransferLimitCheck(9_950m, 10_050m, 10_000m, ExceedsLimit: true));
+        var provider = Provider(ProviderCode.Simulated, new PayoutResult(ProviderCode.Simulated, PayoutOutcome.Accepted, "ref", null));
+        var handler = CreateHandler(provider.Object);
+
+        var act = () => handler.Handle(ValidCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<TransferLimitExceededException>();
+        provider.Verify(x => x.ExecuteAsync(It.IsAny<PayoutRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _sourceWallet.Balance.Should().Be(new Money(1000m, Usd));
+        _payouts.Verify(x => x.Add(It.IsAny<Payout>()), Times.Never);
     }
 }
