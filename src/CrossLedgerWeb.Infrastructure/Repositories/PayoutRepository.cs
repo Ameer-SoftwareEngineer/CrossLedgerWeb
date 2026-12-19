@@ -23,5 +23,8 @@ public sealed class PayoutRepository : IPayoutRepository
             p => p.ProviderCode == providerCode && p.ProviderReference == providerReference,
             cancellationToken);
 
+    public async Task<IReadOnlyList<Payout>> ListPendingManualAsync(CancellationToken cancellationToken) =>
+        await _db.Payouts.Where(p => p.State == PayoutState.PendingManual).ToListAsync(cancellationToken);
+
     public void Add(Payout payout) => _db.Payouts.Add(payout);
 }

@@ -41,4 +41,9 @@ public enum SecurityEventType
     AdminActionAnomalyFlagged,
     WalletAutoFrozen,
     FraudFlagResolved,
+
+    /// <summary>An admin manually reversed a payout stuck in PendingManual (specification
+    /// 5.5) - the one admin action in this enum that actually moves money, not just an
+    /// acknowledgment like ManualReviewResolved.</summary>
+    PayoutManuallyReversed,
 }

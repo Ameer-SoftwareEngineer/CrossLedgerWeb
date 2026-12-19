@@ -6,6 +6,7 @@ using CrossLedgerWeb.Domain.Fraud;
 using CrossLedgerWeb.Domain.ValueObjects;
 using CrossLedgerWeb.Shared.Admin;
 using CrossLedgerWeb.Shared.Cards;
+using CrossLedgerWeb.Shared.Payments;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -223,6 +224,37 @@ public sealed class AdminController : ControllerBase
             return Unauthorized();
 
         await _mediator.Send(new ResolveCardAuthorizationManualReviewCommand(new CardAuthorizationId(cardAuthorizationId), adminUserId), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Payouts whose provider chain was exhausted (specification 5.4/5.5) - funds
+    /// stay reserved, not silently un-debited, but with no automatic path back to the
+    /// customer until an admin resolves it here.</summary>
+    [HttpGet("payouts/pending-manual")]
+    [ProducesResponseType<IReadOnlyList<PayoutPendingManualResponse>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PayoutPendingManualResponse>>> ListPayoutsPendingManual(CancellationToken cancellationToken)
+    {
+        var pending = await _mediator.Send(new ListPayoutsPendingManualQuery(), cancellationToken);
+
+        var response = pending
+            .Select(p => new PayoutPendingManualResponse(
+                p.PayoutId.Value, p.TransferId.Value, p.SourceWalletId.Value, p.OwnerEmail,
+                p.Amount, p.CurrencyCode, p.LastProviderTried?.ToString(), p.UpdatedAt))
+            .ToList();
+
+        return Ok(response);
+    }
+
+    /// <summary>Unlike resolving a card authorization's manual review, this actually moves
+    /// money - it reverses the reservation and credits the funds back to the customer's
+    /// wallet (see ReversePayoutCommand's own doc comment).</summary>
+    [HttpPost("payouts/{payoutId:guid}/reverse")]
+    public async Task<IActionResult> ReversePayout(Guid payoutId, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        await _mediator.Send(new ReversePayoutCommand(new PayoutId(payoutId), adminUserId), cancellationToken);
         return NoContent();
     }
 
