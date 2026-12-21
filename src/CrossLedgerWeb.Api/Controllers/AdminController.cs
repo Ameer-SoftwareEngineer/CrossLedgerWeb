@@ -382,9 +382,10 @@ public sealed class AdminController : ControllerBase
 
         var response = new FraudFlagPageResponse(
             page.Items
-                .Select(f => new FraudFlagResponse(
-                    f.Id.Value, f.UserId?.Value, f.WalletId?.Value, f.SourceIpAddress, f.FlagType.ToString(), f.Severity.ToString(),
-                    f.Reason, f.RaisedAt, f.Status.ToString(), f.ResolvedAt, f.ResolvedByAdminId?.Value, f.ResolutionNotes, f.AutoActionTaken))
+                .Select(e => new FraudFlagResponse(
+                    e.Flag.Id.Value, e.Flag.UserId?.Value, e.UserEmail, e.Flag.WalletId?.Value, e.WalletCurrencyCode, e.Flag.SourceIpAddress,
+                    e.Flag.FlagType.ToString(), e.Flag.Severity.ToString(), e.Flag.Reason, e.Flag.RaisedAt, e.Flag.Status.ToString(),
+                    e.Flag.ResolvedAt, e.Flag.ResolvedByAdminId?.Value, e.ResolvedByAdminEmail, e.Flag.ResolutionNotes, e.Flag.AutoActionTaken))
                 .ToList(),
             page.TotalCount,
             page.PageNumber,
