@@ -119,4 +119,15 @@ public sealed class UserAdminService : IUserAdminService
             .Select(email => email!)
             .ToList();
     }
+
+    public async Task<bool> UnlockUserAsync(UserId userId, CancellationToken cancellationToken)
+    {
+        var user = await _userManager.FindByIdAsync(userId.Value.ToString());
+        if (user is null)
+            return false;
+
+        await _userManager.SetLockoutEndDateAsync(user, null);
+        await _userManager.ResetAccessFailedCountAsync(user);
+        return true;
+    }
 }

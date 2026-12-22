@@ -30,4 +30,10 @@ public interface IUserAdminService
     /// needs anything more than the email, so this returns that directly rather than full
     /// UserSummary rows.</summary>
     Task<IReadOnlyList<string>> GetAdminEmailsAsync(CancellationToken cancellationToken);
+
+    /// <summary>Clears ASP.NET Identity's lockout end date and resets the failed-access
+    /// counter - previously the Users tab could only ever show a "Locked" chip, with no
+    /// admin action to do anything about it (the lockout otherwise only clears itself
+    /// after 15 minutes). Returns false if no user with this id exists.</summary>
+    Task<bool> UnlockUserAsync(UserId userId, CancellationToken cancellationToken);
 }

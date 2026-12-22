@@ -51,4 +51,9 @@ public enum SecurityEventType
     /// (GetKycDocumentQueryHandler) - arguably the most sensitive read in the whole
     /// console, and previously the one admin action with no audit trail at all.</summary>
     KycDocumentViewed,
+
+    /// <summary>An admin manually cleared a user's ASP.NET Identity lockout
+    /// (UnlockUserCommandHandler) - previously the Users tab could only ever show a
+    /// "Locked" chip, with no admin action to do anything about it.</summary>
+    UserUnlocked,
 }

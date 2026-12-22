@@ -54,6 +54,20 @@ public sealed class AdminController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Clears ASP.NET Identity's lockout end date and resets the failed-access
+    /// counter - previously the Users tab could only ever show a "Locked" chip, with no
+    /// admin action to do anything about it (the lockout otherwise only clears itself
+    /// after 15 minutes).</summary>
+    [HttpPost("users/{userId:guid}/unlock")]
+    public async Task<IActionResult> UnlockUser(Guid userId, CancellationToken cancellationToken)
+    {
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        await _mediator.Send(new UnlockUserCommand(new UserId(userId), adminUserId), cancellationToken);
+        return NoContent();
+    }
+
     [HttpGet("registrations/pending")]
     [ProducesResponseType<IReadOnlyList<PendingRegistrationResponse>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<PendingRegistrationResponse>>> ListPendingRegistrations(CancellationToken cancellationToken)
