@@ -334,7 +334,11 @@ public sealed class AdminController : ControllerBase
     {
         var imbalances = await _mediator.Send(new ReconcileLedgerQuery(), cancellationToken);
 
-        var response = imbalances.Select(i => new LedgerImbalanceResponse(i.CurrencyCode, i.NetAmount)).ToList();
+        var response = imbalances
+            .Select(i => new LedgerImbalanceResponse(
+                i.CurrencyCode, i.NetAmount,
+                i.OffendingTransfers.Select(t => new TransferImbalanceResponse(t.TransferId, t.NetAmount)).ToList()))
+            .ToList();
 
         return Ok(response);
     }

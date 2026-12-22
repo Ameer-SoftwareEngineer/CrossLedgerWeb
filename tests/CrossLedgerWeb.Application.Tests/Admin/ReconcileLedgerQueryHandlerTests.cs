@@ -24,7 +24,7 @@ public class ReconcileLedgerQueryHandlerTests
     [Fact]
     public async Task Handle_surfaces_whatever_imbalances_the_reader_reports()
     {
-        var imbalances = new[] { new LedgerImbalance("USD", 0.01m) };
+        var imbalances = new[] { new LedgerImbalance("USD", 0.01m, new[] { new TransferImbalance(Guid.NewGuid(), 0.01m) }) };
         _reader.Setup(x => x.ReconcileAsync(It.IsAny<CancellationToken>())).ReturnsAsync(imbalances);
         var handler = new ReconcileLedgerQueryHandler(_reader.Object);
 

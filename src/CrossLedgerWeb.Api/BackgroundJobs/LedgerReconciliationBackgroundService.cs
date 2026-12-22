@@ -51,9 +51,13 @@ public sealed class LedgerReconciliationBackgroundService : BackgroundService
 
             foreach (var imbalance in imbalances)
             {
+                var offendingTransferIds = imbalance.OffendingTransfers.Count == 0
+                    ? "none identified"
+                    : string.Join(", ", imbalance.OffendingTransfers.Select(t => $"{t.TransferId} (net {t.NetAmount})"));
+
                 _logger.LogError(
-                    "Nightly ledger reconciliation found a LEDGER_IMBALANCE for {CurrencyCode}: net {NetAmount}.",
-                    imbalance.CurrencyCode, imbalance.NetAmount);
+                    "Nightly ledger reconciliation found a LEDGER_IMBALANCE for {CurrencyCode}: net {NetAmount}. Offending transfers: {OffendingTransferIds}.",
+                    imbalance.CurrencyCode, imbalance.NetAmount, offendingTransferIds);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
