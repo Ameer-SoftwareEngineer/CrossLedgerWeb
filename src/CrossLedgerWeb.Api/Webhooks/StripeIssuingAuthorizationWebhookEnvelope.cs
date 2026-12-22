@@ -12,6 +12,7 @@ namespace CrossLedgerWeb.Api.Webhooks;
 /// pending, per Stripe's own docs.
 /// </summary>
 public sealed record StripeIssuingWebhookEnvelope(
+    [property: JsonPropertyName("id")] string? Id,
     [property: JsonPropertyName("type")] string Type,
     [property: JsonPropertyName("data")] StripeIssuingWebhookData? Data);
 
@@ -57,5 +58,6 @@ public sealed record StripeIssuingTransactionWebhookData(
     [property: JsonPropertyName("object")] StripeIssuingTransaction? Object);
 
 public sealed record StripeIssuingTransactionWebhookEnvelope(
+    [property: JsonPropertyName("id")] string? Id,
     [property: JsonPropertyName("type")] string Type,
     [property: JsonPropertyName("data")] StripeIssuingTransactionWebhookData? Data);

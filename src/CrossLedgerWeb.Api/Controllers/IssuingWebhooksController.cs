@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
 using CrossLedgerWeb.Api.Webhooks;
+using CrossLedgerWeb.Application.Abstractions;
 using CrossLedgerWeb.Application.Cards;
+using CrossLedgerWeb.Domain.Payments;
 using CrossLedgerWeb.Providers.Common;
 using CrossLedgerWeb.Providers.Stripe;
 using MediatR;
@@ -43,11 +45,37 @@ public sealed class IssuingWebhooksController : ControllerBase
 {
     private readonly IMediator _mediator;
     private readonly IOptions<StripeOptions> _stripeOptions;
+    private readonly IProcessedWebhookEventStore _processedEvents;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly IClock _clock;
 
-    public IssuingWebhooksController(IMediator mediator, IOptions<StripeOptions> stripeOptions)
+    public IssuingWebhooksController(
+        IMediator mediator, IOptions<StripeOptions> stripeOptions, IProcessedWebhookEventStore processedEvents,
+        IUnitOfWork unitOfWork, IClock clock)
     {
         _mediator = mediator;
         _stripeOptions = stripeOptions;
+        _processedEvents = processedEvents;
+        _unitOfWork = unitOfWork;
+        _clock = clock;
+    }
+
+    /// <summary>Records this webhook into the same admin-visible log PaymentWebhooksController's
+    /// deliveries already use (specification 9's "Webhook events" tab) - previously Issuing was
+    /// a total blind spot there, unlike the structurally identical payment-webhook path. Only
+    /// marks visibility, never gates processing: a duplicate event id just skips the (would-be
+    /// PK-violating) insert, it never short-circuits the actual approve/decline or capture logic
+    /// below, since this real-time path must always answer Stripe even on a redelivery.</summary>
+    private async Task RecordWebhookReceivedAsync(string? eventId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(eventId))
+            return;
+
+        if (await _processedEvents.HasBeenProcessedAsync(ProviderCode.Stripe, eventId, cancellationToken))
+            return;
+
+        _processedEvents.MarkProcessed(ProviderCode.Stripe, eventId, _clock.UtcNow);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     [HttpPost("authorization")]
@@ -66,6 +94,8 @@ public sealed class IssuingWebhooksController : ControllerBase
         {
             return BadRequest(new { code = "INVALID_PAYLOAD", message = "Webhook body is not valid JSON." });
         }
+
+        await RecordWebhookReceivedAsync(envelope?.Id, cancellationToken);
 
         var authorization = envelope?.Data?.Object;
         var pendingRequest = authorization?.PendingRequest;
@@ -113,6 +143,8 @@ public sealed class IssuingWebhooksController : ControllerBase
         {
             return BadRequest(new { code = "INVALID_PAYLOAD", message = "Webhook body is not valid JSON." });
         }
+
+        await RecordWebhookReceivedAsync(envelope?.Id, cancellationToken);
 
         var transaction = envelope?.Data?.Object;
 
