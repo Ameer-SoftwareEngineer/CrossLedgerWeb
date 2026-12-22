@@ -46,4 +46,9 @@ public enum SecurityEventType
     /// 5.5) - the one admin action in this enum that actually moves money, not just an
     /// acknowledgment like ManualReviewResolved.</summary>
     PayoutManuallyReversed,
+
+    /// <summary>An admin opened a customer's KYC proof-of-address/ID document
+    /// (GetKycDocumentQueryHandler) - arguably the most sensitive read in the whole
+    /// console, and previously the one admin action with no audit trail at all.</summary>
+    KycDocumentViewed,
 }

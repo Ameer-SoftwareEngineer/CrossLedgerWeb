@@ -3,4 +3,4 @@ using MediatR;
 
 namespace CrossLedgerWeb.Application.Admin;
 
-public sealed record GetKycDocumentQuery(UserId UserId) : IRequest<KycDocument?>;
+public sealed record GetKycDocumentQuery(UserId UserId, UserId AdminUserId) : IRequest<KycDocument?>;

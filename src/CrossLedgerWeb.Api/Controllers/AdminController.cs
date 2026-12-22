@@ -72,7 +72,10 @@ public sealed class AdminController : ControllerBase
     [HttpGet("registrations/{userId:guid}/document")]
     public async Task<IActionResult> GetKycDocument(Guid userId, CancellationToken cancellationToken)
     {
-        var document = await _mediator.Send(new GetKycDocumentQuery(new UserId(userId)), cancellationToken);
+        if (!User.TryGetUserId(out var adminUserId))
+            return Unauthorized();
+
+        var document = await _mediator.Send(new GetKycDocumentQuery(new UserId(userId), adminUserId), cancellationToken);
         if (document is null)
             return NotFound();
 
